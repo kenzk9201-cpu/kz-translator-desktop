@@ -20,7 +20,7 @@ contextBridge.exposeInMainWorld('kzDesktop', {
   lookupText: (text) => ipcRenderer.invoke('kz:lookup-text', text),
   speakText: (payload) => ipcRenderer.invoke('kz:speak-text', payload),
   stopSpeak: () => ipcRenderer.invoke('kz:stop-speak'),
-  syncGmail: (card) => ipcRenderer.invoke('kz:sync-gmail', card),
+  syncGmail: (card, options) => ipcRenderer.invoke('kz:sync-gmail', card, options),
   copyText: (text) => ipcRenderer.invoke('kz:copy-text', text),
 
   // 浮動 [譯][讀] 觸發鈕操作

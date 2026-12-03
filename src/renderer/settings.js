@@ -52,6 +52,7 @@
     testVoiceBtn: document.getElementById('testVoiceBtn'),
     cfgGmailSubject: document.getElementById('cfgGmailSubject'),
     cfgGmailUrl: document.getElementById('cfgGmailUrl'),
+    testGmailBtn: document.getElementById('testGmailBtn'),
     saveAllConfigBtn: document.getElementById('saveAllConfigBtn'),
     toast: document.getElementById('toast')
   };
@@ -366,6 +367,34 @@
     });
     el.saveTriggerBtn.addEventListener('click', saveCurrentForm);
     el.saveAllConfigBtn.addEventListener('click', saveCurrentForm);
+    el.testGmailBtn.addEventListener('click', async () => {
+      el.testGmailBtn.disabled = true;
+      el.testGmailBtn.textContent = '寫入測試中...';
+      try {
+        const res = await window.kzDesktop.syncGmail(
+          {
+            text: 'incredible',
+            displayMode: 'english_morpheme',
+            phonetic: '[ɪnˋkrɛdəb!]',
+            pos: 'adj.',
+            translation: '不可信的；無法相信的（KZ翻譯 桌面版連線測試）',
+            examples: [{ en: 'This desktop tool is incredible.', zh: '這個桌面工具非常出色。' }]
+          },
+          {
+            overrideSettings: {
+              gmailDraftSubject: el.cfgGmailSubject.value.trim() || '查詢',
+              gmailWebAppUrl: el.cfgGmailUrl.value.trim()
+            }
+          }
+        );
+        showToast(res.ok ? `測試寫入 Gmail 草稿「${res.subject || '查詢'}」成功！` : `測試失敗：${res.error}`);
+      } catch (err) {
+        showToast(`測試失敗：${err.message || err}`);
+      } finally {
+        el.testGmailBtn.disabled = false;
+        el.testGmailBtn.textContent = '測試寫入 Gmail 草稿';
+      }
+    });
     el.cfgGeminiModel.addEventListener('change', () => {
       el.geminiCustomWrap.classList.toggle('is-hidden', el.cfgGeminiModel.value !== '__custom__');
     });

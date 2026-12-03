@@ -153,12 +153,19 @@ async function run() {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
-  // 7. 實際驗證翻譯服務條件分流（英文單字 vs 日文 vs 英文長句）
+  // 7. 實際驗證翻譯服務條件分流（英文單字含雙語例句中文翻譯 vs 日文 vs 英文長句）
   const enCard = await lookupText('incredible', DEFAULT_SETTINGS);
   assert.strictEqual(enCard.displayMode, 'english_morpheme');
   assert.ok(enCard.morpheme && enCard.morpheme.segments.length === 3);
+  assert.ok(enCard.examples.length >= 2 && enCard.examples.every((ex) => ex.en && ex.zh), '英文單字雙語例句必須包含使用者語言翻譯');
   passed++;
-  console.log(`[PASS] 實測 lookupText("incredible") -> displayMode=${enCard.displayMode}, translation=${enCard.translation}`);
+  console.log(`[PASS] 實測 lookupText("incredible") -> displayMode=${enCard.displayMode}, ex1Zh=${enCard.examples[0].zh}`);
+
+  const grpCard = await lookupText('group', DEFAULT_SETTINGS);
+  assert.strictEqual(grpCard.displayMode, 'english_morpheme');
+  assert.ok(grpCard.examples.length >= 2 && grpCard.examples.every((ex) => ex.en && ex.zh), 'group 雙語例句必須包含繁體中文翻譯');
+  passed++;
+  console.log(`[PASS] 實測 lookupText("group") -> ex1Zh=${grpCard.examples[0].zh} | ex2Zh=${grpCard.examples[1].zh}`);
 
   const jaCard = await lookupText('ありがとうございます', DEFAULT_SETTINGS);
   assert.strictEqual(jaCard.displayMode, 'normal');

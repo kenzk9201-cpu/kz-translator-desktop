@@ -586,9 +586,23 @@ function setupIpcHandlers() {
     return { ok: true };
   });
 
-  ipcMain.handle('kz:sync-gmail', async (_e, card) => {
-    const res = await syncCardToGmailDraft(card, settings);
-    return { ok: true, data: res };
+  ipcMain.handle('kz:sync-gmail', async (_e, card, options = {}) => {
+    try {
+      const targetSettings = options.overrideSettings
+        ? { ...settings, ...options.overrideSettings }
+        : settings;
+      const url = String(targetSettings.gmailWebAppUrl || '').trim();
+      const subject = String(targetSettings.gmailDraftSubject || '查詢').trim() || '查詢';
+      if (!url.startsWith('https://script.google.com/macros/s/')) {
+        return { ok: false, error: '請先至設定頁填寫有效的 Google Apps Script Web App URL（結尾為 /exec）' };
+      }
+
+      // 實際等待回傳（逾時 60 秒，並於 Electron Chromium 網路層送出以相容企業 Proxy 與 302 轉址）
+      const res = await syncCardToGmailDraft(card, targetSettings);
+      return { ok: true, data: res, subject };
+    } catch (err) {
+      return { ok: false, error: err?.message || String(err) };
+    }
   });
 
   ipcMain.handle('kz:copy-text', (_e, text) => {

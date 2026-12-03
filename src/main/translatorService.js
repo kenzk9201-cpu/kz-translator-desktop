@@ -55,47 +55,96 @@ function formatPosAbbrev(rawPos) {
   return map[p] || (p ? (p.endsWith('.') ? p : `${p}.`) : '');
 }
 
-async function fetchWithTimeout(url, options = {}, timeoutMs = 5500) {
+/**
+ * 優先採用 Electron 原生 Chromium 網路層 (net.fetch)，自動相容 Windows 系統 Proxy、企業憑證與 IPv4/IPv6 快速切換；
+ * 於純 Node.js 單元測試環境則自動降級使用全域 fetch。
+ */
+function getRuntimeFetch() {
+  try {
+    const electron = require('electron');
+    if (electron && electron.net && typeof electron.net.fetch === 'function') {
+      return electron.net.fetch.bind(electron.net);
+    }
+  } catch (_) {}
+  return globalThis.fetch.bind(globalThis);
+}
+
+async function fetchWithTimeout(url, options = {}, timeoutMs = 10000) {
+  const runtimeFetch = getRuntimeFetch();
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    return await fetch(url, { ...options, signal: controller.signal });
+    return await runtimeFetch(url, { ...options, signal: controller.signal });
   } finally {
     clearTimeout(timer);
   }
 }
 
-async function fetchGoogleTranslate(text, targetLang, sourceLang = 'auto') {
+async function fetchGoogleTranslate(text, targetLang, sourceLang = 'auto', lightweight = false) {
   const tl = toGoogleLang(targetLang);
   const sl = sourceLang === 'auto' ? 'auto' : toGoogleLang(sourceLang);
-  const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${encodeURIComponent(sl)}&tl=${encodeURIComponent(tl)}&dt=t&dt=bd&dt=ex&dt=rm&q=${encodeURIComponent(text)}`;
-  const res = await fetchWithTimeout(url, {}, 5500);
+  const dtParams = lightweight ? 'dt=t' : 'dt=t&dt=bd&dt=ex&dt=rm';
+  const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${encodeURIComponent(sl)}&tl=${encodeURIComponent(tl)}&${dtParams}&q=${encodeURIComponent(text)}`;
+  const res = await fetchWithTimeout(url, {}, 10000);
   if (!res.ok) throw new Error(`Google 翻譯連線失敗 (${res.status})`);
   return await res.json();
 }
 
-async function translateBatchGoogle(texts, targetLang) {
+async function translateBatchGoogle(texts, targetLang, settings = null) {
   if (!texts || texts.length === 0) return [];
   const delimiter = '\n\n||||\n\n';
   try {
     if (texts.length === 1) {
-      const d = await fetchGoogleTranslate(texts[0], targetLang);
-      return [Array.isArray(d?.[0]) ? d[0].map((s) => s?.[0] || '').join('').trim() : ''];
+      const d = await fetchGoogleTranslate(texts[0], targetLang, 'auto', true);
+      const single = Array.isArray(d?.[0]) ? d[0].map((s) => s?.[0] || '').join('').trim() : '';
+      if (single) return [single];
+    } else {
+      const d = await fetchGoogleTranslate(texts.join(delimiter), targetLang, 'auto', true);
+      const merged = Array.isArray(d?.[0]) ? d[0].map((s) => s?.[0] || '').join('') : '';
+      const parts = merged.split(/\s*\|{3,4}\s*/).map((p) => p.trim()).filter(Boolean);
+      if (parts.length === texts.length) return parts;
     }
-    const d = await fetchGoogleTranslate(texts.join(delimiter), targetLang);
-    const merged = Array.isArray(d?.[0]) ? d[0].map((s) => s?.[0] || '').join('') : '';
-    const parts = merged.split(/\s*\|{3,4}\s*/);
-    if (parts.length === texts.length) return parts.map((p) => p.trim());
   } catch (_) {}
+
+  // 若合併翻譯分段不符或逾時，逐句使用輕量 dt=t 端點重試
   const out = [];
   for (const t of texts) {
+    let translated = '';
     try {
-      const d = await fetchGoogleTranslate(t, targetLang);
-      out.push(Array.isArray(d?.[0]) ? d[0].map((s) => s?.[0] || '').join('').trim() : '');
-    } catch (_) {
-      out.push('');
-    }
+      const d = await fetchGoogleTranslate(t, targetLang, 'auto', true);
+      translated = Array.isArray(d?.[0]) ? d[0].map((s) => s?.[0] || '').join('').trim() : '';
+    } catch (_) {}
+    out.push(translated);
   }
+
+  // 若仍有空白例句翻譯且使用者已設定 Gemini API Key，自動以 Gemini 補翻確保雙語例句完整
+  if (out.some((x) => !x) && settings && (settings.geminiApiKey || '').trim()) {
+    try {
+      const apiKey = settings.geminiApiKey.trim();
+      const model = getEffectiveGeminiModel(settings);
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+      const res = await fetchWithTimeout(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{
+            role: 'user',
+            parts: [{ text: `請將以下 JSON 字串陣列逐句翻譯為「${getLangDisplayName(targetLang)}」，嚴格只輸出等長 JSON 字串陣列：\n${JSON.stringify(texts)}` }]
+          }],
+          generationConfig: { temperature: 0.2, responseMimeType: 'application/json' }
+        })
+      }, 15000);
+      if (res.ok) {
+        const data = await res.json();
+        const raw = data?.candidates?.[0]?.content?.parts?.[0]?.text || '[]';
+        const arr = JSON.parse(raw.replace(/^```(?:json)?|```$/gi, '').trim());
+        if (Array.isArray(arr) && arr.length === texts.length) {
+          return arr.map((s, i) => String(s || out[i] || '').trim());
+        }
+      }
+    } catch (_) {}
+  }
+
   return out;
 }
 
@@ -243,7 +292,7 @@ async function lookupWithGoogleFree(text, isSingleEnWord, settings) {
 
   const examples = [];
   if (sourceExamples.length > 0) {
-    const translatedEx = await translateBatchGoogle(sourceExamples.slice(0, 2), settings.userLang || 'zh-TW');
+    const translatedEx = await translateBatchGoogle(sourceExamples.slice(0, 2), settings.userLang || 'zh-TW', settings);
     sourceExamples.slice(0, 2).forEach((en, idx) => {
       examples.push({ en, zh: translatedEx[idx] || '' });
     });
@@ -441,12 +490,17 @@ async function syncCardToGmailDraft(card, settings) {
   const cardHtml = `<div style="font-family:system-ui,sans-serif;background:#fff;border:1px solid #d6d3cd;border-radius:8px;padding:12px 14px;margin-bottom:10px;max-width:640px;">` +
     `<div style="margin-bottom:6px;">${headerHtml} <span style="color:#475569;margin-left:8px;">${escapeHtml(card.phonetic || '')}</span> <i>${escapeHtml(card.pos || '')}</i> <strong>${escapeHtml(card.translation || '')}</strong></div>` +
     (card.morpheme?.tipBody ? `<div style="font-size:13px;color:#334155;"><span style="background:#A59789;color:#fff;border-radius:99px;padding:1px 8px;font-size:11px;margin-right:6px;">記憶技巧</span>${escapeHtml(card.morpheme.tipHighlight?.text || '')}${escapeHtml(card.morpheme.tipBody)}</div>` : '') +
+    (Array.isArray(card.examples) && card.examples.length > 0
+      ? card.examples.map((ex, i) => `<div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;padding:6px 9px;margin-top:6px;font-size:12.5px;"><div style="color:#0f172a;">${i + 1}. ${escapeHtml(ex.en || '')}</div><div style="color:#64748b;margin-top:2px;">${escapeHtml(ex.zh || '')}</div></div>`).join('')
+      : '') +
     `<div style="font-size:11px;color:#94a3b8;margin-top:6px;">${savedAt}</div></div>`;
 
+  // Google Apps Script 冷啟動與寫入 Gmail 草稿常需 15~45 秒，將逾時放寬至 60 秒並透過 Electron Chromium 網路層傳送
   const res = await fetchWithTimeout(url, {
     method: 'POST',
     redirect: 'follow',
     credentials: 'omit',
+    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
     body: JSON.stringify({
       subject,
       card: {
@@ -458,14 +512,18 @@ async function syncCardToGmailDraft(card, settings) {
       },
       cardHtml
     })
-  }, 15000);
+  }, 60000);
+
   const raw = await res.text();
+  if (raw.includes('accounts.google.com') || raw.includes('ServiceLogin') || raw.trim().startsWith('<!DOCTYPE html>')) {
+    throw new Error('Google 要求登入或權限不足：請確認 Apps Script 部署的「誰可以存取」已設為「所有人 (Anyone)」並使用 /exec 網址。');
+  }
   let data = null;
   try { data = JSON.parse(raw); } catch (_) {}
   if (!data || !data.success) {
-    throw new Error(data?.error || 'Gmail 草稿同步失敗，請檢查 Apps Script 權限設定');
+    throw new Error(data?.error || `Gmail 草稿同步失敗（回傳：${raw.slice(0, 100)}）`);
   }
-  return data;
+  return { ...data, subject };
 }
 
 module.exports = {

@@ -124,7 +124,7 @@
       ${mainSection}
       <div class="popover-toolbar">
         <div class="toolbar-group">
-          <button type="button" class="btn btn-sm js-speak">地端發音</button>
+          <button type="button" class="btn btn-sm js-speak">自然發音</button>
           <button type="button" class="btn btn-sm js-speak-slow">慢速</button>
           ${multiBtnHtml}
         </div>
@@ -174,9 +174,15 @@
       const btn = e.currentTarget;
       btn.disabled = true;
       btn.textContent = '同步中...';
+      setStatus('正在寫入 Gmail 草稿（Google Apps Script 首次啟動約需 5～25 秒）...');
       try {
-        await window.kzDesktop.syncGmail(card);
-        setStatus('已同步至 Gmail 草稿');
+        const res = await window.kzDesktop.syncGmail(card);
+        if (!res || !res.ok) {
+          setStatus(res?.error || 'Gmail 同步失敗', true);
+        } else {
+          const countHint = res.data?.totalCount ? `（共 ${res.data.totalCount} 張）` : '';
+          setStatus(`已寫入 Gmail 草稿「${res.subject || '查詢'}」${countHint}`);
+        }
       } catch (err) {
         setStatus(err.message || 'Gmail 同步失敗', true);
       } finally {
