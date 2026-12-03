@@ -40,24 +40,54 @@
     });
   }
 
+  /**
+   * 計算各詞素對應之色票後綴；若單字含多個字根則依序輪替 root / root-2 / root-3 / root-4 以不同顏色區分
+   */
+  function buildSegmentStyleKeys(segments) {
+    let rootOrder = 0;
+    return segments.map((seg) => {
+      if (seg.role === 'prefix') return 'prefix';
+      if (seg.role === 'suffix') return 'suffix';
+      const variant = rootOrder % 4;
+      rootOrder += 1;
+      return variant === 0 ? 'root' : `root-${variant + 1}`;
+    });
+  }
+
+  /**
+   * 依據記憶技巧高亮文字比對對應字根色票，使下方提示文字與上方單字色塊顏色一致
+   */
+  function resolveTipStyleKey(tipHighlight, segments, styleKeys) {
+    const role = tipHighlight?.role || 'root';
+    if (role === 'prefix') return 'prefix';
+    if (role === 'suffix') return 'suffix';
+    const normTip = String(tipHighlight?.text || '').replace(/^-+|-+$/g, '').trim().toLowerCase();
+    if (normTip) {
+      const idx = segments.findIndex(
+        (seg) => seg.role === 'root' && String(seg.text || '').trim().toLowerCase() === normTip
+      );
+      if (idx >= 0 && styleKeys[idx]) return styleKeys[idx];
+    }
+    return 'root';
+  }
+
   function renderEnglishMorphemeBody(card) {
     const morph = card.morpheme;
     const segs = morph?.segments || [{ text: card.text, role: 'root', meaning: '' }];
-    const badgeHtml = segs.map((seg) => {
-      const cls = seg.role === 'prefix' ? 'morph-seg--prefix' : seg.role === 'suffix' ? 'morph-seg--suffix' : 'morph-seg--root';
-      return `<span class="morph-seg ${cls}">${escapeHtml(seg.text)}</span>`;
+    const styleKeys = buildSegmentStyleKeys(segs);
+    const badgeHtml = segs.map((seg, idx) => {
+      return `<span class="morph-seg morph-seg--${styleKeys[idx]}">${escapeHtml(seg.text)}</span>`;
     }).join('');
 
     let tipHtml = '';
     if (morph?.tipHighlight || morph?.tipBody) {
-      const keyRole = morph.tipHighlight?.role || 'root';
-      const keyCls = keyRole === 'prefix' ? 'morph-tip-key--prefix' : keyRole === 'suffix' ? 'morph-tip-key--suffix' : 'morph-tip-key--root';
-      tipHtml = `<div class="morph-entry-tip"><span class="morph-tip-pill">記憶技巧</span><span class="morph-tip-key ${keyCls}">${escapeHtml(morph.tipHighlight?.text || '')}</span>${escapeHtml(morph.tipBody || '')}</div>`;
+      const keyStyle = resolveTipStyleKey(morph.tipHighlight, segs, styleKeys);
+      tipHtml = `<div class="morph-entry-tip"><span class="morph-tip-pill">記憶技巧</span><span class="morph-tip-key morph-tip-key--${keyStyle}">${escapeHtml(morph.tipHighlight?.text || '')}</span>${escapeHtml(morph.tipBody || '')}</div>`;
     }
 
-    const breakdownHtml = `<div class="morph-breakdown-row">${segs.map((s) => {
+    const breakdownHtml = `<div class="morph-breakdown-row">${segs.map((s, idx) => {
       const roleLabel = s.role === 'prefix' ? '字首' : s.role === 'suffix' ? '字尾' : '字根';
-      return `<span class="morph-detail-chip"><span class="morph-detail-role morph-detail-role--${s.role}">${roleLabel}</span><strong>${escapeHtml(s.text)}</strong><span>${escapeHtml(s.meaning || '詞幹')}</span></span>`;
+      return `<span class="morph-detail-chip"><span class="morph-detail-role morph-detail-role--${styleKeys[idx]}">${roleLabel}</span><strong>${escapeHtml(s.text)}</strong><span>${escapeHtml(s.meaning || '詞幹')}</span></span>`;
     }).join('')}</div>`;
 
     return `

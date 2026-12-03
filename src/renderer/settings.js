@@ -72,18 +72,48 @@
       .replace(/"/g, '&quot;');
   }
 
+  /**
+   * 計算各詞素對應色票後綴；多字根單字依序輪替 root / root-2 / root-3 / root-4 以不同顏色區分
+   */
+  function buildSegmentStyleKeys(segments) {
+    let rootOrder = 0;
+    return segments.map((seg) => {
+      if (seg.role === 'prefix') return 'prefix';
+      if (seg.role === 'suffix') return 'suffix';
+      const variant = rootOrder % 4;
+      rootOrder += 1;
+      return variant === 0 ? 'root' : `root-${variant + 1}`;
+    });
+  }
+
+  /**
+   * 依據記憶技巧高亮詞素比對對應色票，確保提示字與單字色塊顏色一致
+   */
+  function resolveTipStyleKey(tipHighlight, segments, styleKeys) {
+    const role = tipHighlight?.role || 'root';
+    if (role === 'prefix') return 'prefix';
+    if (role === 'suffix') return 'suffix';
+    const normTip = String(tipHighlight?.text || '').replace(/^-+|-+$/g, '').trim().toLowerCase();
+    if (normTip) {
+      const idx = segments.findIndex(
+        (seg) => seg.role === 'root' && String(seg.text || '').trim().toLowerCase() === normTip
+      );
+      if (idx >= 0 && styleKeys[idx]) return styleKeys[idx];
+    }
+    return 'root';
+  }
+
   function renderMorphemeCardHtml(item) {
     const segs = item.morpheme?.segments || [{ text: item.text, role: 'root', meaning: '' }];
-    const badgeHtml = segs.map((seg) => {
-      const cls = seg.role === 'prefix' ? 'morph-seg--prefix' : seg.role === 'suffix' ? 'morph-seg--suffix' : 'morph-seg--root';
-      return `<span class="morph-seg ${cls}">${escapeHtml(seg.text)}</span>`;
+    const styleKeys = buildSegmentStyleKeys(segs);
+    const badgeHtml = segs.map((seg, idx) => {
+      return `<span class="morph-seg morph-seg--${styleKeys[idx]}">${escapeHtml(seg.text)}</span>`;
     }).join('');
 
     let tipHtml = '';
     if (item.morpheme?.tipHighlight || item.morpheme?.tipBody) {
-      const role = item.morpheme.tipHighlight?.role || 'root';
-      const keyCls = role === 'prefix' ? 'morph-tip-key--prefix' : role === 'suffix' ? 'morph-tip-key--suffix' : 'morph-tip-key--root';
-      tipHtml = `<div class="morph-entry-tip"><span class="morph-tip-pill">記憶技巧</span><span class="morph-tip-key ${keyCls}">${escapeHtml(item.morpheme.tipHighlight?.text || '')}</span>${escapeHtml(item.morpheme.tipBody || '')}</div>`;
+      const keyStyle = resolveTipStyleKey(item.morpheme.tipHighlight, segs, styleKeys);
+      tipHtml = `<div class="morph-entry-tip"><span class="morph-tip-pill">記憶技巧</span><span class="morph-tip-key morph-tip-key--${keyStyle}">${escapeHtml(item.morpheme.tipHighlight?.text || '')}</span>${escapeHtml(item.morpheme.tipBody || '')}</div>`;
     }
 
     return `

@@ -19,9 +19,12 @@
   --status-ok: #1E7E34;
   --status-err: #B91C1C;
 
-  /* 參考圖精準取樣之詞素色票 */
+  /* 參考圖精準取樣之詞素色票（多字根時依序區分第 2～4 字根顏色） */
   --morph-prefix: #C8151B;
   --morph-root: #069EDF;
+  --morph-root-2: #D67208;
+  --morph-root-3: #7E3F98;
+  --morph-root-4: #0E5A8A;
   --morph-suffix: #2CA637;
   --morph-tip-bg: #A59789;
   --color-on-morph: #FFFFFF;
@@ -145,6 +148,9 @@ button, input, select, textarea {
 
 .morph-seg--prefix { background-color: var(--morph-prefix); }
 .morph-seg--root   { background-color: var(--morph-root); }
+.morph-seg--root-2 { background-color: var(--morph-root-2); }
+.morph-seg--root-3 { background-color: var(--morph-root-3); }
+.morph-seg--root-4 { background-color: var(--morph-root-4); }
 .morph-seg--suffix { background-color: var(--morph-suffix); }
 
 .morph-entry-meta {
@@ -211,6 +217,9 @@ button, input, select, textarea {
 
 .morph-tip-key--prefix { color: var(--morph-prefix); }
 .morph-tip-key--root   { color: var(--morph-root); }
+.morph-tip-key--root-2 { color: var(--morph-root-2); }
+.morph-tip-key--root-3 { color: var(--morph-root-3); }
+.morph-tip-key--root-4 { color: var(--morph-root-4); }
 .morph-tip-key--suffix { color: var(--morph-suffix); }
 
 .morph-breakdown-row {
@@ -241,6 +250,9 @@ button, input, select, textarea {
 
 .morph-detail-role--prefix { background-color: var(--morph-prefix); }
 .morph-detail-role--root   { background-color: var(--morph-root); }
+.morph-detail-role--root-2 { background-color: var(--morph-root-2); }
+.morph-detail-role--root-3 { background-color: var(--morph-root-3); }
+.morph-detail-role--root-4 { background-color: var(--morph-root-4); }
 .morph-detail-role--suffix { background-color: var(--morph-suffix); }
 
 /* 非英文單字／其他語言之標準翻譯樣式 */

@@ -130,13 +130,22 @@ async function run() {
     assert.strictEqual(ttsHtml.includes('translate_tts'), false);
   });
 
-  // 5. 檢查參考圖色票 Token 完整度
-  check('字首紅/字根藍/字尾綠與記憶技巧色票檢查', () => {
+  // 5. 檢查參考圖色票 Token 完整度（含多字根區分色票）
+  check('字首紅/多字根區分色/字尾綠與記憶技巧色票檢查', () => {
     const css = fs.readFileSync(path.join(ROOT, 'src/renderer/styles.css'), 'utf8');
     assert.ok(css.includes('--morph-prefix: #C8151B'));
     assert.ok(css.includes('--morph-root: #069EDF'));
+    assert.ok(css.includes('--morph-root-2: #D67208'));
+    assert.ok(css.includes('--morph-root-3: #7E3F98'));
+    assert.ok(css.includes('--morph-root-4: #0E5A8A'));
     assert.ok(css.includes('--morph-suffix: #2CA637'));
     assert.ok(css.includes('--morph-tip-bg: #A59789'));
+    assert.ok(css.includes('.morph-seg--root-2') && css.includes('.morph-detail-role--root-2') && css.includes('.morph-tip-key--root-2'));
+
+    const popJs = fs.readFileSync(path.join(ROOT, 'src/renderer/popover.js'), 'utf8');
+    const setJs = fs.readFileSync(path.join(ROOT, 'src/renderer/settings.js'), 'utf8');
+    assert.ok(popJs.includes('buildSegmentStyleKeys') && popJs.includes('resolveTipStyleKey'));
+    assert.ok(setJs.includes('buildSegmentStyleKeys') && setJs.includes('resolveTipStyleKey'));
   });
 
   // 6. 檢查設定檔儲存與觸發模式 1/2 切換

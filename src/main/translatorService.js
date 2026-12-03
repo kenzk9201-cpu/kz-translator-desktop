@@ -480,9 +480,16 @@ async function syncCardToGmailDraft(card, settings) {
     throw new Error('請先至設定頁填寫有效的 Google Apps Script Web App URL');
   }
   const savedAt = new Date().toLocaleString('zh-TW', { hour12: false });
+  // 多字根單字依序使用不同色票（天藍／琥珀橘／紫羅蘭／深海軍藍）以清楚區分
+  const rootPalette = ['#069EDF', '#D67208', '#7E3F98', '#0E5A8A'];
+  let rootOrder = 0;
   const headerHtml = card.displayMode === 'english_morpheme' && Array.isArray(card.morpheme?.segments)
     ? card.morpheme.segments.map((s) => {
-        const bg = s.role === 'prefix' ? '#C8151B' : s.role === 'suffix' ? '#2CA637' : '#069EDF';
+        const bg = s.role === 'prefix'
+          ? '#C8151B'
+          : s.role === 'suffix'
+            ? '#2CA637'
+            : rootPalette[(rootOrder++) % rootPalette.length];
         return `<span style="background:${bg};color:#fff;padding:2px 5px;font-weight:700;display:inline-block;">${escapeHtml(s.text)}</span>`;
       }).join('')
     : `<strong style="font-size:16px;">${escapeHtml(card.text)}</strong>`;
