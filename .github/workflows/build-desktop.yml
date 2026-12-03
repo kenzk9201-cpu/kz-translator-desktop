@@ -1,0 +1,104 @@
+# ==============================================================================
+# KZ翻譯 桌面常駐版 跨平台自動化建置與打包工作流程 (GitHub Actions)
+# 同時建置：
+#   - Windows x64：NSIS 安裝檔 + 免安裝可攜版 (.exe)
+#   - macOS arm64 & x64：DMG 與 ZIP
+# ==============================================================================
+
+name: Build KZ Translator Desktop
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - "main"
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows:
+    name: Build Windows (x64 NSIS & Portable)
+    runs-on: windows-latest
+    steps:
+      - name: 檢出專案原始碼
+        uses: actions/checkout@v4
+
+      - name: 設定 Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: 安裝相依套件
+        shell: bash
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: 執行自動化測試
+        run: npm test
+
+      - name: 打包 Windows 安裝檔與免安裝版 (.exe)
+        shell: bash
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: |
+          set -o pipefail
+          if ! npx electron-builder --win --publish never --config electron-builder.yml 2>&1 | tee win-build.log; then
+            echo "::error::$(tail -n 15 win-build.log | tr '\n' ' ')"
+            rm -f win-build.log
+            exit 1
+          fi
+          rm -f win-build.log
+
+      - name: 上傳 Windows 打包成品
+        uses: actions/upload-artifact@v4
+        with:
+          name: kz-translator-desktop-windows-x64
+          path: |
+            dist/*.exe
+            dist/*.blockmap
+          if-no-files-found: error
+
+  build-macos:
+    name: Build macOS (arm64 & x64 DMG & ZIP)
+    runs-on: macos-latest
+    steps:
+      - name: 檢出專案原始碼
+        uses: actions/checkout@v4
+
+      - name: 設定 Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: 安裝相依套件
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: 執行自動化測試
+        run: npm test
+
+      - name: 打包 macOS DMG 與 ZIP
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: |
+          npx electron-builder --mac --arm64 --x64 --publish never --config electron-builder.yml
+
+      - name: 上傳 macOS 打包成品
+        uses: actions/upload-artifact@v4
+        with:
+          name: kz-translator-desktop-macos
+          path: |
+            dist/*.dmg
+            dist/*.zip
+          if-no-files-found: error

@@ -1,0 +1,655 @@
+/**
+ * main.js - KZ翻譯 桌面常駐版 Electron 主程序
+ * 負責：
+ *   1. 全域任意視窗滑鼠劃詞監聽（模式 1）與全域快捷鍵取字（模式 2 / 輔助快捷鍵）
+ *   2. 游標旁不搶焦點之浮動 [譯][讀] 按鈕列（triggerWindow）
+ *   3. 英文單字三色詞素記憶卡／其他語言一般翻譯氣泡（popoverWindow）
+ *   4. 隱藏背景 Google 地端自然語音合成視窗（ttsWindow）
+ *   5. 系統匣常駐選單、開機自啟、設定與本機單字本視窗（settingsWindow）
+ */
+
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+const {
+  app,
+  BrowserWindow,
+  Tray,
+  Menu,
+  globalShortcut,
+  screen,
+  ipcMain,
+  clipboard,
+  dialog,
+  nativeImage
+} = require('electron');
+
+const {
+  USER_LANGUAGES,
+  LEARNING_LANGUAGES,
+  GEMINI_MODELS,
+  OPENAI_MODELS,
+  DEFAULT_SETTINGS,
+  createStore
+} = require('./settingsStore');
+const { SelectionWatcher } = require('./selectionWatcher');
+const { lookupText, syncCardToGmailDraft } = require('./translatorService');
+const Morpheme = require('../shared/morphemeEngine');
+
+app.setName('KZ翻譯 桌面版');
+if (process.platform === 'win32') {
+  app.setAppUserModelId('com.kztranslator.desktop');
+}
+
+const isSmokeTest = process.argv.includes('--smoke-test');
+const isSilentStart = process.argv.includes('--silent');
+
+const ROOT_DIR = path.join(__dirname, '..', '..');
+const ASSETS_DIR = path.join(ROOT_DIR, 'assets');
+const PRELOAD_PATH = path.join(__dirname, '..', 'preload', 'preload.js');
+const RENDERER_DIR = path.join(__dirname, '..', 'renderer');
+
+let store = null;
+let settings = { ...DEFAULT_SETTINGS };
+let wordbook = [];
+let tray = null;
+let settingsWindow = null;
+let triggerWindow = null;
+let popoverWindow = null;
+let ttsWindow = null;
+let watcher = null;
+let isQuitting = false;
+let isPopoverPinned = false;
+let registeredHotkey = '';
+let hotkeyError = '';
+
+// 暫存最近一次偵測到的選取文字與游標位置
+let pendingSelection = { text: '', x: 200, y: 200 };
+
+// 單一實例鎖定
+const gotLock = isSmokeTest ? true : app.requestSingleInstanceLock();
+if (!gotLock) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    openSettingsWindow();
+  });
+}
+
+function loadAppIcon(filename, resizePx = null) {
+  const full = path.join(ASSETS_DIR, filename);
+  if (fs.existsSync(full)) {
+    let img = nativeImage.createFromPath(full);
+    if (!img.isEmpty()) {
+      if (resizePx) img = img.resize({ width: resizePx, height: resizePx });
+      return img;
+    }
+  }
+  return nativeImage.createEmpty();
+}
+
+/**
+ * 計算視窗在目前所在螢幕工作區內的安全座標（避免多螢幕與邊界裁切）
+ */
+function clampWindowPos(x, y, winW, winH, offsetX = 10, offsetY = 14) {
+  const display = screen.getDisplayNearestPoint({ x, y });
+  const area = display.workArea;
+  let left = Math.round(x + offsetX);
+  let top = Math.round(y + offsetY);
+
+  if (left + winW > area.x + area.width - 8) {
+    left = Math.round(x - winW - 8);
+  }
+  if (top + winH > area.y + area.height - 8) {
+    top = Math.round(y - winH - 12);
+  }
+  left = Math.max(area.x + 8, Math.min(left, area.x + area.width - winW - 8));
+  top = Math.max(area.y + 8, Math.min(top, area.y + area.height - winH - 8));
+  return { x: left, y: top };
+}
+
+/**
+ * 建立隱藏的 Google 地端自然語音合成視窗（讓 [讀] 按鈕不開任何可見視窗也能即時朗讀）
+ */
+function ensureTtsWindow() {
+  if (ttsWindow && !ttsWindow.isDestroyed()) return ttsWindow;
+  ttsWindow = new BrowserWindow({
+    width: 240,
+    height: 120,
+    show: false,
+    skipTaskbar: true,
+    webPreferences: {
+      preload: PRELOAD_PATH,
+      contextIsolation: true,
+      nodeIntegration: false,
+      backgroundThrottling: false
+    }
+  });
+  ttsWindow.loadFile(path.join(RENDERER_DIR, 'tts-worker.html'));
+  ttsWindow.on('closed', () => { ttsWindow = null; });
+  return ttsWindow;
+}
+
+/**
+ * 建立游標旁浮動 [譯][讀] 迷你觸發列（focusable: false，絕不搶走原軟體選取反白！）
+ */
+function ensureTriggerWindow() {
+  if (triggerWindow && !triggerWindow.isDestroyed()) return triggerWindow;
+  triggerWindow = new BrowserWindow({
+    width: 98,
+    height: 42,
+    show: false,
+    frame: false,
+    transparent: true,
+    resizable: false,
+    movable: false,
+    focusable: false,
+    skipTaskbar: true,
+    alwaysOnTop: true,
+    hasShadow: false,
+    webPreferences: {
+      preload: PRELOAD_PATH,
+      contextIsolation: true,
+      nodeIntegration: false
+    }
+  });
+  triggerWindow.setAlwaysOnTop(true, 'screen-saver');
+  triggerWindow.loadFile(path.join(RENDERER_DIR, 'trigger.html'));
+  triggerWindow.on('closed', () => { triggerWindow = null; });
+  return triggerWindow;
+}
+
+/**
+ * 建立浮動翻譯／三色詞素記憶卡氣泡視窗
+ */
+function ensurePopoverWindow() {
+  if (popoverWindow && !popoverWindow.isDestroyed()) return popoverWindow;
+  popoverWindow = new BrowserWindow({
+    width: 540,
+    height: 280,
+    show: false,
+    frame: false,
+    transparent: false,
+    backgroundColor: '#FFFFFF',
+    resizable: false,
+    skipTaskbar: true,
+    alwaysOnTop: true,
+    webPreferences: {
+      preload: PRELOAD_PATH,
+      contextIsolation: true,
+      nodeIntegration: false
+    }
+  });
+  popoverWindow.setAlwaysOnTop(true, 'floating');
+  popoverWindow.loadFile(path.join(RENDERER_DIR, 'popover.html'));
+  popoverWindow.on('blur', () => {
+    if (!isPopoverPinned && popoverWindow && !popoverWindow.isDestroyed() && popoverWindow.isVisible()) {
+      popoverWindow.hide();
+    }
+  });
+  popoverWindow.on('closed', () => { popoverWindow = null; });
+  return popoverWindow;
+}
+
+/**
+ * 開啟主控制視窗（觸發設定、即時查詢、單字本、AI 模型、地端語音、Gmail 同步）
+ */
+function openSettingsWindow() {
+  if (settingsWindow && !settingsWindow.isDestroyed()) {
+    if (settingsWindow.isMinimized()) settingsWindow.restore();
+    settingsWindow.show();
+    settingsWindow.focus();
+    return settingsWindow;
+  }
+  settingsWindow = new BrowserWindow({
+    width: 1080,
+    height: 760,
+    minWidth: 780,
+    minHeight: 580,
+    title: 'KZ翻譯 桌面常駐版',
+    icon: loadAppIcon('icon.png'),
+    backgroundColor: '#F6F5F1',
+    autoHideMenuBar: true,
+    webPreferences: {
+      preload: PRELOAD_PATH,
+      contextIsolation: true,
+      nodeIntegration: false
+    }
+  });
+  settingsWindow.loadFile(path.join(RENDERER_DIR, 'settings.html'));
+  settingsWindow.on('close', (e) => {
+    if (!isQuitting) {
+      e.preventDefault();
+      settingsWindow.hide();
+    }
+  });
+  settingsWindow.on('closed', () => { settingsWindow = null; });
+  return settingsWindow;
+}
+
+function hideTriggerWindow() {
+  if (triggerWindow && !triggerWindow.isDestroyed() && triggerWindow.isVisible()) {
+    triggerWindow.hide();
+  }
+}
+
+function showTriggerNearCursor(selectionInfo) {
+  pendingSelection = {
+    text: selectionInfo.text,
+    x: selectionInfo.x,
+    y: selectionInfo.y
+  };
+  const win = ensureTriggerWindow();
+  const pos = clampWindowPos(selectionInfo.x, selectionInfo.y, 98, 42, 10, 14);
+  win.setBounds({ x: pos.x, y: pos.y, width: 98, height: 42 });
+  win.webContents.send('kz:trigger-payload', { text: selectionInfo.text });
+  win.showInactive();
+}
+
+/**
+ * 按下 [譯]：開啟翻譯氣泡並即時呼叫翻譯／三色詞素拆解服務
+ */
+async function handleOpenTranslationPopover(text, anchorX, anchorY) {
+  hideTriggerWindow();
+  const clean = String(text || '').trim();
+  if (!clean) return;
+
+  const pop = ensurePopoverWindow();
+  const pos = clampWindowPos(anchorX, anchorY, 540, 320, 8, 16);
+  pop.setBounds({ x: pos.x, y: pos.y, width: 540, height: 220 });
+  pop.webContents.send('kz:popover-state', {
+    status: 'loading',
+    text: clean,
+    isPinned: isPopoverPinned
+  });
+  pop.show();
+  pop.focus();
+
+  try {
+    const card = await lookupText(clean, settings);
+    const isSaved = wordbook.some((w) => w.text.toLowerCase() === card.text.toLowerCase());
+    if (popoverWindow && !popoverWindow.isDestroyed()) {
+      popoverWindow.webContents.send('kz:popover-state', {
+        status: 'ready',
+        card,
+        isSaved,
+        isPinned: isPopoverPinned,
+        multiEnglishAccents: settings.multiEnglishAccents || ['en-US']
+      });
+    }
+  } catch (err) {
+    if (popoverWindow && !popoverWindow.isDestroyed()) {
+      popoverWindow.webContents.send('kz:popover-state', {
+        status: 'error',
+        text: clean,
+        error: err.message || String(err),
+        isPinned: isPopoverPinned
+      });
+    }
+  }
+}
+
+/**
+ * 透過背景 Google 地端語音視窗發音（嚴格使用 window.speechSynthesis，零外部機械 TTS）
+ */
+function dispatchLocalSpeak(payload) {
+  const win = ensureTtsWindow();
+  const send = () => {
+    if (win && !win.isDestroyed()) {
+      win.webContents.send('kz:tts-command', {
+        action: 'speak',
+        text: payload.text || '',
+        lang: payload.lang || settings.learningLang || 'en-US',
+        rate: Number(payload.rate || settings.ttsRate || 0.95),
+        isSlow: Boolean(payload.isSlow),
+        selectedVoiceURI: payload.selectedVoiceURI !== undefined ? payload.selectedVoiceURI : (settings.selectedVoiceURI || ''),
+        multiAccents: Array.isArray(payload.multiAccents) ? payload.multiAccents : null
+      });
+    }
+  };
+  if (win.webContents.isLoading()) {
+    win.webContents.once('did-finish-load', send);
+  } else {
+    send();
+  }
+}
+
+function dispatchStopSpeak() {
+  if (ttsWindow && !ttsWindow.isDestroyed()) {
+    ttsWindow.webContents.send('kz:tts-command', { action: 'stop' });
+  }
+}
+
+/**
+ * 註冊／更新全域觸發快捷鍵（模式 1 作為輔助、模式 2 作為主要觸發方式）
+ */
+function registerGlobalHotkey(hotkeyStr) {
+  globalShortcut.unregisterAll();
+  registeredHotkey = '';
+  hotkeyError = '';
+
+  const accel = String(hotkeyStr || 'Alt+Q').trim() || 'Alt+Q';
+  try {
+    const ok = globalShortcut.register(accel, async () => {
+      if (settings.paused) return;
+      const pt = screen.getCursorScreenPoint();
+      await watcher.captureSelectedTextAt(pt.x, pt.y, true);
+    });
+    if (ok) {
+      registeredHotkey = accel;
+    } else {
+      hotkeyError = `快捷鍵 ${accel} 可能已被其他軟體佔用，請更換其他組合。`;
+    }
+  } catch (err) {
+    hotkeyError = `快捷鍵格式無效：${accel}`;
+  }
+}
+
+/**
+ * 同步觸發模式、暫停狀態與系統匣選單
+ */
+function applyWatcherState() {
+  const shouldAutoWatch = settings.triggerMode === 'auto' && !settings.paused;
+  if (watcher) {
+    if (shouldAutoWatch) {
+      watcher.start(true);
+    } else if (process.platform === 'win32') {
+      // 保持輕量輔助進程以便快捷鍵模式也能安全取字，但關閉滑鼠自動監聽
+      watcher.start(false);
+    }
+  }
+  updateTrayMenu();
+}
+
+function applyAutoStartSetting(enabled) {
+  if (isSmokeTest) return;
+  try {
+    const exePath = process.env.PORTABLE_EXECUTABLE_FILE || process.execPath;
+    app.setLoginItemSettings({
+      openAtLogin: Boolean(enabled),
+      path: exePath,
+      args: ['--silent']
+    });
+  } catch (_) {}
+}
+
+function updateTrayMenu() {
+  if (!tray) return;
+  const modeLabel = settings.triggerMode === 'auto'
+    ? '目前模式：自動滑鼠選字＋快捷鍵'
+    : `目前模式：僅快捷鍵 (${settings.hotkey || 'Alt+Q'})`;
+
+  const menu = Menu.buildFromTemplate([
+    { label: '開啟 KZ翻譯 主視窗／單字本', click: () => openSettingsWindow() },
+    { type: 'separator' },
+    { label: modeLabel, enabled: false },
+    {
+      label: '模式 1：滑鼠拖曳／雙擊選字自動顯示 [譯][讀]',
+      type: 'radio',
+      checked: settings.triggerMode === 'auto',
+      click: () => updateAndBroadcastSettings({ triggerMode: 'auto' })
+    },
+    {
+      label: `模式 2：僅按全域快捷鍵 (${settings.hotkey || 'Alt+Q'}) 顯示 [譯][讀]`,
+      type: 'radio',
+      checked: settings.triggerMode === 'hotkey',
+      click: () => updateAndBroadcastSettings({ triggerMode: 'hotkey' })
+    },
+    { type: 'separator' },
+    {
+      label: settings.paused ? '恢復全域選字監聽' : '暫停全域選字監聽',
+      click: () => updateAndBroadcastSettings({ paused: !settings.paused })
+    },
+    { type: 'separator' },
+    {
+      label: '結束 KZ翻譯 桌面版',
+      click: () => {
+        isQuitting = true;
+        app.quit();
+      }
+    }
+  ]);
+
+  tray.setToolTip(`KZ翻譯 桌面版（${settings.paused ? '已暫停' : settings.triggerMode === 'auto' ? '自動劃詞中' : `快捷鍵 ${settings.hotkey}`}）`);
+  tray.setContextMenu(menu);
+}
+
+function updateAndBroadcastSettings(patch) {
+  const prevHotkey = settings.hotkey;
+  const prevAutoStart = settings.autoStart;
+  settings = store.saveSettings({ ...settings, ...patch });
+  if (settings.hotkey !== prevHotkey) {
+    registerGlobalHotkey(settings.hotkey);
+  }
+  if (settings.autoStart !== prevAutoStart) {
+    applyAutoStartSetting(settings.autoStart);
+  }
+  applyWatcherState();
+  if (settingsWindow && !settingsWindow.isDestroyed()) {
+    settingsWindow.webContents.send('kz:settings-updated', {
+      settings,
+      registeredHotkey,
+      hotkeyError
+    });
+  }
+  return settings;
+}
+
+function broadcastWordbook() {
+  if (settingsWindow && !settingsWindow.isDestroyed()) {
+    settingsWindow.webContents.send('kz:wordbook-updated', wordbook);
+  }
+}
+
+function seedWordbookIfEmpty() {
+  if (wordbook.length > 0) return;
+  ['incredible', 'indifferent'].forEach((w) => {
+    const m = Morpheme.analyzeWord(w);
+    if (m) {
+      wordbook.push({
+        text: m.word,
+        displayMode: 'english_morpheme',
+        phonetic: m.phonetic,
+        pos: m.pos,
+        translation: m.zh,
+        morpheme: m,
+        examples: [],
+        savedAt: new Date().toISOString()
+      });
+    }
+  });
+  store.saveWordbook(wordbook);
+}
+
+function setupIpcHandlers() {
+  ipcMain.handle('kz:get-bootstrap', () => ({
+    settings,
+    wordbook,
+    registeredHotkey,
+    hotkeyError,
+    dataDir: store.dataDir,
+    platform: process.platform,
+    constants: {
+      USER_LANGUAGES,
+      LEARNING_LANGUAGES,
+      GEMINI_MODELS,
+      OPENAI_MODELS
+    }
+  }));
+
+  ipcMain.handle('kz:save-settings', (_e, next) => {
+    const saved = updateAndBroadcastSettings(next || {});
+    return { ok: true, settings: saved, registeredHotkey, hotkeyError };
+  });
+
+  ipcMain.handle('kz:get-wordbook', () => wordbook);
+
+  ipcMain.handle('kz:toggle-wordbook', (_e, card) => {
+    if (!card || !card.text) return { saved: false, wordbook };
+    const idx = wordbook.findIndex((w) => w.text.toLowerCase() === String(card.text).toLowerCase());
+    let saved = false;
+    if (idx >= 0) {
+      wordbook.splice(idx, 1);
+      saved = false;
+    } else {
+      wordbook.unshift({
+        text: card.text,
+        displayMode: card.displayMode || 'normal',
+        phonetic: card.phonetic || '',
+        pos: card.pos || '',
+        translation: card.translation || '',
+        sourceLangName: card.sourceLangName || '',
+        morpheme: card.morpheme || null,
+        examples: Array.isArray(card.examples) ? card.examples : [],
+        savedAt: new Date().toISOString()
+      });
+      saved = true;
+    }
+    store.saveWordbook(wordbook);
+    broadcastWordbook();
+    return { saved, wordbook };
+  });
+
+  ipcMain.handle('kz:delete-wordbook-item', (_e, word) => {
+    wordbook = wordbook.filter((w) => w.text.toLowerCase() !== String(word || '').toLowerCase());
+    store.saveWordbook(wordbook);
+    broadcastWordbook();
+    return { ok: true, wordbook };
+  });
+
+  ipcMain.handle('kz:export-wordbook', async (_e, format) => {
+    const isCsv = format === 'csv';
+    const res = await dialog.showSaveDialog(settingsWindow || undefined, {
+      title: isCsv ? '匯出單字本為 CSV' : '匯出單字本為 JSON',
+      defaultPath: isCsv ? 'kz-wordbook.csv' : 'kz-wordbook.json',
+      filters: [{ name: isCsv ? 'CSV 試算表' : 'JSON 檔案', extensions: [isCsv ? 'csv' : 'json'] }]
+    });
+    if (res.canceled || !res.filePath) return { canceled: true };
+    if (isCsv) {
+      const header = 'Text,Mode,Phonetic,POS,Translation,Morphemes,MemoryTip\n';
+      const rows = wordbook.map((w) => {
+        const segStr = (w.morpheme?.segments || []).map((s) => `${s.text}(${s.role})`).join('-');
+        const tip = w.morpheme ? `${w.morpheme.tipHighlight?.text || ''}${w.morpheme.tipBody || ''}` : '';
+        return [w.text, w.displayMode, w.phonetic, w.pos, w.translation, segStr, tip]
+          .map((v) => `"${String(v || '').replace(/"/g, '""')}"`)
+          .join(',');
+      }).join('\n');
+      fs.writeFileSync(res.filePath, '\uFEFF' + header + rows, 'utf8');
+    } else {
+      fs.writeFileSync(res.filePath, JSON.stringify(wordbook, null, 2), 'utf8');
+    }
+    return { ok: true, filePath: res.filePath };
+  });
+
+  ipcMain.handle('kz:lookup-text', async (_e, text) => {
+    const card = await lookupText(text, settings);
+    const isSaved = wordbook.some((w) => w.text.toLowerCase() === card.text.toLowerCase());
+    return { ok: true, card, isSaved };
+  });
+
+  ipcMain.handle('kz:speak-text', (_e, payload) => {
+    dispatchLocalSpeak(payload || {});
+    return { ok: true };
+  });
+
+  ipcMain.handle('kz:stop-speak', () => {
+    dispatchStopSpeak();
+    return { ok: true };
+  });
+
+  ipcMain.handle('kz:sync-gmail', async (_e, card) => {
+    const res = await syncCardToGmailDraft(card, settings);
+    return { ok: true, data: res };
+  });
+
+  ipcMain.handle('kz:copy-text', (_e, text) => {
+    clipboard.writeText(String(text || ''));
+    return { ok: true };
+  });
+
+  ipcMain.on('kz:trigger-translate', () => {
+    handleOpenTranslationPopover(pendingSelection.text, pendingSelection.x, pendingSelection.y);
+  });
+
+  ipcMain.on('kz:trigger-speak', () => {
+    hideTriggerWindow();
+    if (pendingSelection.text) {
+      dispatchLocalSpeak({ text: pendingSelection.text, isSlow: false });
+    }
+  });
+
+  ipcMain.on('kz:popover-close', () => {
+    if (popoverWindow && !popoverWindow.isDestroyed()) popoverWindow.hide();
+  });
+
+  ipcMain.on('kz:popover-pin', (_e, pinned) => {
+    isPopoverPinned = Boolean(pinned);
+  });
+
+  ipcMain.on('kz:popover-resize', (_e, desiredHeight) => {
+    if (!popoverWindow || popoverWindow.isDestroyed()) return;
+    const h = Math.max(160, Math.min(620, Math.ceil(Number(desiredHeight) || 260)));
+    const bounds = popoverWindow.getBounds();
+    const display = screen.getDisplayNearestPoint({ x: bounds.x, y: bounds.y });
+    const maxY = display.workArea.y + display.workArea.height - h - 8;
+    const nextY = Math.max(display.workArea.y + 8, Math.min(bounds.y, maxY));
+    popoverWindow.setBounds({ x: bounds.x, y: nextY, width: bounds.width, height: h });
+  });
+
+  ipcMain.on('kz:open-settings', () => openSettingsWindow());
+}
+
+app.whenReady().then(() => {
+  store = createStore(app.getPath('userData'));
+  settings = store.loadSettings();
+  wordbook = store.loadWordbook();
+  seedWordbookIfEmpty();
+
+  setupIpcHandlers();
+  ensureTtsWindow();
+  ensureTriggerWindow();
+  ensurePopoverWindow();
+
+  watcher = new SelectionWatcher({
+    isOwnPid: (pid) => pid === process.pid,
+    onSelection: (info) => showTriggerNearCursor(info),
+    onClickOutside: () => {
+      hideTriggerWindow();
+      if (!isPopoverPinned && popoverWindow && !popoverWindow.isDestroyed() && popoverWindow.isVisible()) {
+        popoverWindow.hide();
+      }
+    }
+  });
+
+  registerGlobalHotkey(settings.hotkey);
+  applyWatcherState();
+
+  tray = new Tray(loadAppIcon('tray.png', 16));
+  tray.on('double-click', () => openSettingsWindow());
+  updateTrayMenu();
+
+  if (isSmokeTest) {
+    console.log('KZ_DESKTOP_SMOKE_OK');
+    setTimeout(() => {
+      isQuitting = true;
+      app.quit();
+    }, 800);
+    return;
+  }
+
+  if (!isSilentStart) {
+    openSettingsWindow();
+  }
+});
+
+app.on('will-quit', () => {
+  globalShortcut.unregisterAll();
+  if (watcher) watcher.stop();
+});
+
+app.on('window-all-closed', (e) => {
+  if (!isQuitting) {
+    e.preventDefault();
+  }
+});

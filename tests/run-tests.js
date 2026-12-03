@@ -1,0 +1,170 @@
+/**
+ * tests/run-tests.js - KZ翻譯 桌面常駐版自動化測試與規範合規檢查
+ * 驗證：
+ *   1. 英文單字 → displayMode: 'english_morpheme' 且三色字首/字根/字尾拼接還原正確
+ *   2. 非英文語言（日/韓/法/德/中文）與英文長句 → displayMode: 'normal'（不套用三色詞素拆解）
+ *   3. 規則 2/3/4 強制合規檢查（不含 zh-CN、預設模型 gemini-2.5-flash-lite、完整模型清單、無外部機械 TTS）
+ *   4. 觸發模式設定切換（auto / hotkey）持久化與讀寫正確
+ *   5. 所有 JS 語法與 HTML/CSS 關鍵色票檢查
+ */
+
+'use strict';
+
+const assert = require('assert');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const vm = require('vm');
+
+const ROOT = path.join(__dirname, '..');
+const Morpheme = require('../src/shared/morphemeEngine');
+const {
+  USER_LANGUAGES,
+  LEARNING_LANGUAGES,
+  GEMINI_MODELS,
+  OPENAI_MODELS,
+  DEFAULT_SETTINGS,
+  createStore
+} = require('../src/main/settingsStore');
+const { lookupText } = require('../src/main/translatorService');
+
+async function run() {
+  let passed = 0;
+  const check = (name, fn) => {
+    fn();
+    passed++;
+    console.log(`[PASS] ${name}`);
+  };
+
+  // 1. 檢查所有 JS 檔案語法
+  check('JS 語法檢查（main / preload / renderer / shared）', () => {
+    const files = [
+      'src/shared/morphemeEngine.js',
+      'src/main/settingsStore.js',
+      'src/main/selectionWatcher.js',
+      'src/main/translatorService.js',
+      'src/main/main.js',
+      'src/preload/preload.js',
+      'src/renderer/popover.js',
+      'src/renderer/settings.js'
+    ];
+    for (const rel of files) {
+      const code = fs.readFileSync(path.join(ROOT, rel), 'utf8');
+      new vm.Script(code, { filename: rel });
+    }
+  });
+
+  // 2. 檢查三色詞素拆解與條件判斷（僅純英文單字才拆解，其他語言與長句絕不拆解）
+  check('僅純英文單字進入字首紅/字根藍/字尾綠拆解模式', () => {
+    assert.strictEqual(Morpheme.isSingleEnglishWord('incredible'), true);
+    assert.strictEqual(Morpheme.isSingleEnglishWord('indifferent'), true);
+    assert.strictEqual(Morpheme.isSingleEnglishWord('"transportation."'), true);
+    assert.strictEqual(Morpheme.isSingleEnglishWord('unforgettable'), true);
+
+    // 其他語言與多字句必須回傳 false（走一般翻譯模式）
+    assert.strictEqual(Morpheme.isSingleEnglishWord('ありがとうございます'), false);
+    assert.strictEqual(Morpheme.isSingleEnglishWord('안녕하세요'), false);
+    assert.strictEqual(Morpheme.isSingleEnglishWord('café'), false);
+    assert.strictEqual(Morpheme.isSingleEnglishWord('straße'), false);
+    assert.strictEqual(Morpheme.isSingleEnglishWord('繁體中文'), false);
+    assert.strictEqual(Morpheme.isSingleEnglishWord('Hello world'), false);
+
+    // 驗證精準拆解結構
+    const inc = Morpheme.analyzeWord('incredible');
+    assert.deepStrictEqual(
+      inc.segments.map((s) => `${s.text}:${s.role}`),
+      ['in:prefix', 'cred:root', 'ible:suffix']
+    );
+    assert.strictEqual(inc.tipHighlight.text, 'cred');
+    assert.strictEqual(inc.tipHighlight.role, 'root');
+
+    const ind = Morpheme.analyzeWord('indifferent');
+    assert.deepStrictEqual(
+      ind.segments.map((s) => `${s.text}:${s.role}`),
+      ['in:prefix', 'differ:root', 'ent:suffix']
+    );
+    assert.strictEqual(ind.tipHighlight.text, '-ent');
+    assert.strictEqual(ind.tipHighlight.role, 'suffix');
+
+    // 防誤拆與重複子音還原
+    const unf = Morpheme.analyzeWord('unforgettable');
+    assert.strictEqual(unf.segments.map((s) => s.text).join(''), 'unforgettable');
+    assert.ok(unf.tipBody.includes('忘記'));
+    assert.strictEqual(Morpheme.analyzeWord('inch').segments.length, 1);
+  });
+
+  // 3. 檢查全域規則 3 & 4（語言清單無 zh-CN、AI 模型清單與預設值正確）
+  check('語言清單與 AI 模型選單規範檢查（規則 3 & 4）', () => {
+    assert.strictEqual(USER_LANGUAGES[0].code, 'zh-TW');
+    assert.strictEqual(LEARNING_LANGUAGES[0].code, 'en-US');
+    assert.strictEqual(USER_LANGUAGES.some((l) => l.code === 'zh-CN'), false);
+    assert.strictEqual(LEARNING_LANGUAGES.some((l) => l.code === 'zh-CN'), false);
+    assert.strictEqual(DEFAULT_SETTINGS.geminiModel, 'gemini-2.5-flash-lite');
+
+    const gIds = GEMINI_MODELS.map((m) => m.id);
+    for (const req of ['gemini-2.5-flash-lite', 'gemini-2.5-flash', 'gemini-4.0-hydrogen', 'gemini-4.0-flash-lite', 'gemini-4.0-flash', 'gemini-3.8-flash-lite', '__custom__']) {
+      assert.ok(gIds.includes(req), `缺少 Gemini 模型 ${req}`);
+    }
+    const oIds = OPENAI_MODELS.map((m) => m.id);
+    for (const req of ['gpt-4o-mini', 'gpt-4.1-nano', '__custom__']) {
+      assert.ok(oIds.includes(req), `缺少 OpenAI 模型 ${req}`);
+    }
+  });
+
+  // 4. 檢查規則 2（無雲端機械 TTS 端點，純地端 window.speechSynthesis）
+  check('語音引擎合規檢查（規則 2：僅 Google 地端語音，無 translate_tts）', () => {
+    const ttsHtml = fs.readFileSync(path.join(ROOT, 'src/renderer/tts-worker.html'), 'utf8');
+    assert.ok(ttsHtml.includes('window.speechSynthesis'));
+    assert.ok(ttsHtml.includes('localService'));
+    assert.strictEqual(ttsHtml.includes('translate_tts'), false);
+  });
+
+  // 5. 檢查參考圖色票 Token 完整度
+  check('字首紅/字根藍/字尾綠與記憶技巧色票檢查', () => {
+    const css = fs.readFileSync(path.join(ROOT, 'src/renderer/styles.css'), 'utf8');
+    assert.ok(css.includes('--morph-prefix: #C8151B'));
+    assert.ok(css.includes('--morph-root: #069EDF'));
+    assert.ok(css.includes('--morph-suffix: #2CA637'));
+    assert.ok(css.includes('--morph-tip-bg: #A59789'));
+  });
+
+  // 6. 檢查設定檔儲存與觸發模式 1/2 切換
+  check('觸發模式設定切換（auto / hotkey）與持久化讀寫', () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kz-desktop-test-'));
+    const store = createStore(tmpDir);
+    assert.strictEqual(store.loadSettings().triggerMode, 'auto');
+    store.saveSettings({ triggerMode: 'hotkey', hotkey: 'Ctrl+Shift+T', userLang: 'zh-CN' });
+    const reloaded = store.loadSettings();
+    assert.strictEqual(reloaded.triggerMode, 'hotkey');
+    assert.strictEqual(reloaded.hotkey, 'Ctrl+Shift+T');
+    // 防呆：zh-CN 自動轉為 zh-TW
+    assert.strictEqual(reloaded.userLang, 'zh-TW');
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  // 7. 實際驗證翻譯服務條件分流（英文單字 vs 日文 vs 英文長句）
+  const enCard = await lookupText('incredible', DEFAULT_SETTINGS);
+  assert.strictEqual(enCard.displayMode, 'english_morpheme');
+  assert.ok(enCard.morpheme && enCard.morpheme.segments.length === 3);
+  passed++;
+  console.log(`[PASS] 實測 lookupText("incredible") -> displayMode=${enCard.displayMode}, translation=${enCard.translation}`);
+
+  const jaCard = await lookupText('ありがとうございます', DEFAULT_SETTINGS);
+  assert.strictEqual(jaCard.displayMode, 'normal');
+  assert.strictEqual(jaCard.morpheme, null);
+  passed++;
+  console.log(`[PASS] 實測 lookupText("ありがとうございます") -> displayMode=${jaCard.displayMode}, translation=${jaCard.translation}`);
+
+  const sentCard = await lookupText('This tool works in any desktop application.', DEFAULT_SETTINGS);
+  assert.strictEqual(sentCard.displayMode, 'normal');
+  assert.strictEqual(sentCard.morpheme, null);
+  passed++;
+  console.log(`[PASS] 實測 lookupText(英文長句) -> displayMode=${sentCard.displayMode}, translation=${sentCard.translation}`);
+
+  console.log(`\nALL ${passed} TESTS PASSED!`);
+}
+
+run().catch((err) => {
+  console.error('[FAIL]', err);
+  process.exit(1);
+});

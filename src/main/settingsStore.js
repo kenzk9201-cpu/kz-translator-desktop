@@ -1,0 +1,160 @@
+/**
+ * settingsStore.js - KZ翻譯 桌面常駐版設定與單字本持久化管理
+ * 支援標準使用者資料夾模式與隨身免安裝模式（若同層存在 portable-data/ 則自動寫入該處）。
+ */
+
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+
+// 嚴格遵守使用者語言固定清單（不含簡體中文）
+const USER_LANGUAGES = [
+  { code: 'zh-TW', label: '🇹🇼 繁體中文 (zh-TW)' },
+  { code: 'en-US', label: '🇺🇸 English (en-US)' },
+  { code: 'en-GB', label: '🇬🇧 English (en-GB)' },
+  { code: 'ja-JP', label: '🇯🇵 日本語 (ja-JP)' },
+  { code: 'ko-KR', label: '🇰🇷 한국어 (ko-KR)' },
+  { code: 'es-ES', label: '🇪🇸 Español (es-ES)' },
+  { code: 'fr-FR', label: '🇫🇷 Français (fr-FR)' },
+  { code: 'de-DE', label: '🇩🇪 Deutsch (de-DE)' }
+];
+
+// 嚴格遵守學習語言固定清單（不含簡體中文）
+const LEARNING_LANGUAGES = [
+  { code: 'en-US', label: '🇺🇸 English (en-US)' },
+  { code: 'en-GB', label: '🇬🇧 English (en-GB)' },
+  { code: 'ja-JP', label: '🇯🇵 日本語 (ja-JP)' },
+  { code: 'ko-KR', label: '🇰🇷 한국어 (ko-KR)' },
+  { code: 'zh-TW', label: '🇹🇼 繁體中文 (zh-TW)' },
+  { code: 'es-ES', label: '🇪🇸 Español (es-ES)' },
+  { code: 'fr-FR', label: '🇫🇷 Français (fr-FR)' },
+  { code: 'de-DE', label: '🇩🇪 Deutsch (de-DE)' }
+];
+
+// 嚴格遵守 AI API 模型選單規範
+const GEMINI_MODELS = [
+  { id: 'gemini-2.5-flash-lite', label: 'gemini-2.5-flash-lite（預設免費推薦）' },
+  { id: 'gemini-2.5-flash', label: 'gemini-2.5-flash（免費推薦）' },
+  { id: 'gemini-4.0-hydrogen', label: 'gemini-4.0-hydrogen（Gemini 4.0）' },
+  { id: 'gemini-4.0-flash-lite', label: 'gemini-4.0-flash-lite（Gemini 4.0）' },
+  { id: 'gemini-4.0-flash', label: 'gemini-4.0-flash（Gemini 4.0）' },
+  { id: 'gemini-3.8-flash-lite', label: 'gemini-3.8-flash-lite（Gemini 3.x Flash-Lite）' },
+  { id: '__custom__', label: '手動輸入自訂模型 ID' }
+];
+
+const OPENAI_MODELS = [
+  { id: 'gpt-4o-mini', label: 'gpt-4o-mini（OpenAI 輕量）' },
+  { id: 'gpt-4.1-nano', label: 'gpt-4.1-nano（OpenAI 輕量）' },
+  { id: '__custom__', label: '手動輸入自訂模型 ID' }
+];
+
+const DEFAULT_SETTINGS = {
+  // 觸發方式設定：'auto'（滑鼠拖曳／雙擊選字放開即顯示 [譯][讀]＋快捷鍵輔助）| 'hotkey'（僅全域快捷鍵觸發）
+  triggerMode: 'auto',
+  hotkey: 'Alt+Q',
+  paused: false,
+  autoStart: false,
+  // 語言設定（嚴格禁止簡體中文）
+  userLang: 'zh-TW',
+  learningLang: 'en-US',
+  // 翻譯引擎與 AI 模型設定
+  engine: 'google', // 'google' | 'gemini' | 'openai'
+  geminiApiKey: '',
+  geminiModel: 'gemini-2.5-flash-lite',
+  geminiCustomModel: '',
+  openaiApiKey: '',
+  openaiBaseUrl: 'https://api.openai.com/v1',
+  openaiModel: 'gpt-4o-mini',
+  openaiCustomModel: '',
+  // Google 地端自然語音設定
+  ttsRate: 0.95,
+  selectedVoiceURI: '',
+  multiEnglishAccents: ['en-US'],
+  // Gmail 草稿單字本同步設定
+  gmailDraftSubject: '查詢',
+  gmailWebAppUrl: ''
+};
+
+/**
+ * 決定資料儲存目錄：若執行檔旁存在 portable-data 資料夾，自動啟用隨身模式
+ */
+function resolveDataDir(defaultUserDataDir) {
+  try {
+    const exeDir = process.env.PORTABLE_EXECUTABLE_DIR
+      || (process.execPath ? path.dirname(process.execPath) : process.cwd());
+    const portableDir = path.join(exeDir, 'portable-data');
+    if (fs.existsSync(portableDir) && fs.statSync(portableDir).isDirectory()) {
+      return portableDir;
+    }
+  } catch (_) {}
+  return defaultUserDataDir;
+}
+
+/**
+ * 建立設定與單字本檔案存取器
+ */
+function createStore(userDataDir) {
+  const dataDir = resolveDataDir(userDataDir);
+  fs.mkdirSync(dataDir, { recursive: true });
+
+  const settingsPath = path.join(dataDir, 'settings.json');
+  const wordbookPath = path.join(dataDir, 'wordbook.json');
+
+  function loadSettings() {
+    try {
+      if (fs.existsSync(settingsPath)) {
+        const parsed = JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
+        const merged = { ...DEFAULT_SETTINGS, ...parsed };
+        // 防呆：若舊檔誤含簡體中文則強制修正為繁體中文
+        if (merged.userLang === 'zh-CN') merged.userLang = 'zh-TW';
+        if (merged.learningLang === 'zh-CN') merged.learningLang = 'en-US';
+        return merged;
+      }
+    } catch (_) {}
+    return { ...DEFAULT_SETTINGS };
+  }
+
+  function saveSettings(next) {
+    const merged = { ...DEFAULT_SETTINGS, ...next };
+    if (merged.userLang === 'zh-CN') merged.userLang = 'zh-TW';
+    if (merged.learningLang === 'zh-CN') merged.learningLang = 'en-US';
+    fs.writeFileSync(settingsPath, JSON.stringify(merged, null, 2), 'utf8');
+    return merged;
+  }
+
+  function loadWordbook() {
+    try {
+      if (fs.existsSync(wordbookPath)) {
+        const list = JSON.parse(fs.readFileSync(wordbookPath, 'utf8'));
+        return Array.isArray(list) ? list : [];
+      }
+    } catch (_) {}
+    return [];
+  }
+
+  function saveWordbook(list) {
+    const safeList = Array.isArray(list) ? list : [];
+    fs.writeFileSync(wordbookPath, JSON.stringify(safeList, null, 2), 'utf8');
+    return safeList;
+  }
+
+  return {
+    dataDir,
+    settingsPath,
+    wordbookPath,
+    loadSettings,
+    saveSettings,
+    loadWordbook,
+    saveWordbook
+  };
+}
+
+module.exports = {
+  USER_LANGUAGES,
+  LEARNING_LANGUAGES,
+  GEMINI_MODELS,
+  OPENAI_MODELS,
+  DEFAULT_SETTINGS,
+  createStore
+};

@@ -1,0 +1,19 @@
+{
+  "name": "kz-translator-desktop",
+  "version": "1.0.0",
+  "description": "KZ翻譯 桌面常駐版：任意軟體選字自動跳出 [譯][讀]，英文單字顯示字首紅／字根藍／字尾綠記憶卡，其他語言正常翻譯並支援 Google 地端自然語音發音。",
+  "main": "src/main/main.js",
+  "author": "kenzk9201-cpu",
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "test": "node tests/run-tests.js",
+    "build:win": "electron-builder --win --config electron-builder.yml",
+    "build:win-dir": "electron-builder --win --dir --config electron-builder.yml",
+    "build:mac": "electron-builder --mac --config electron-builder.yml"
+  },
+  "devDependencies": {
+    "electron": "^35.1.5",
+    "electron-builder": "^25.1.8"
+  }
+}

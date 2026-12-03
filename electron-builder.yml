@@ -1,0 +1,69 @@
+# ==============================================================================
+# KZ翻譯 桌面常駐版 Electron 打包設定檔 (Windows & macOS)
+# 支援產出 Windows NSIS 安裝檔、免安裝可攜版 (.exe) 與 macOS (.dmg / .zip)
+# ==============================================================================
+
+appId: com.kztranslator.desktop
+productName: KZ-Translator-Desktop
+
+directories:
+  output: dist
+  buildResources: build
+
+files:
+  - src/**/*
+  - assets/**/*
+  - package.json
+
+asar: true
+
+# 將 Windows 全域劃詞 PowerShell 輔助腳本解包至 app.asar.unpacked，確保打包後可由系統直接執行
+asarUnpack:
+  - src/main/win-selection-watcher.ps1
+
+win:
+  icon: assets/icon.ico
+  signAndEditExecutable: false
+  target:
+    - target: nsis
+      arch:
+        - x64
+    - target: portable
+      arch:
+        - x64
+
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: KZ翻譯 桌面版
+  installerIcon: assets/icon.ico
+  uninstallerIcon: assets/icon.ico
+  installerHeaderIcon: assets/icon.ico
+
+portable:
+  artifactName: "${productName}-${version}-Portable-${arch}.${ext}"
+
+mac:
+  icon: assets/icon.png
+  category: public.app-category.productivity
+  hardenedRuntime: true
+  gatekeeperAssess: false
+  entitlements: build/entitlements.mac.plist
+  entitlementsInherit: build/entitlements.mac.plist
+  extendInfo:
+    NSAppleEventsUsageDescription: "KZ翻譯 桌面版需要輔助使用與系統事件權限以讀取目前選取的文字並進行翻譯與發音。"
+  target:
+    - target: dmg
+      arch:
+        - arm64
+        - x64
+    - target: zip
+      arch:
+        - arm64
+        - x64
+
+dmg:
+  title: "${productName} ${version}"
+  sign: false

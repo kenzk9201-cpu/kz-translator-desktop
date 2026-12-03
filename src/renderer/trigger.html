@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8">
+  <title>KZ 快捷觸發</title>
+  <style>
+    :root {
+      --bg-pill: #1B2028;
+      --bg-btn-hover: #303846;
+      --border-pill: #3A4250;
+      --ink-light: #FFFFFF;
+      --accent-read: #069EDF;
+      --font-sans: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      background: transparent;
+      overflow: hidden;
+      font-family: var(--font-sans);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      padding: 4px;
+      background-color: var(--bg-pill);
+      border: 1px solid var(--border-pill);
+      border-radius: 8px;
+      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.28);
+    }
+    .pill-btn {
+      border: none;
+      border-radius: 5px;
+      width: 38px;
+      height: 28px;
+      background-color: transparent;
+      color: var(--ink-light);
+      font-size: 14px;
+      font-weight: 700;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      transition: background-color 120ms ease;
+    }
+    .pill-btn:hover {
+      background-color: var(--bg-btn-hover);
+    }
+    .pill-btn--read {
+      color: #7DD3FC;
+    }
+    .pill-btn--read:hover {
+      background-color: var(--accent-read);
+      color: var(--ink-light);
+    }
+    .divider {
+      width: 1px;
+      height: 16px;
+      background-color: var(--border-pill);
+    }
+  </style>
+</head>
+<body>
+  <div class="pill" role="toolbar" aria-label="KZ翻譯 選取快捷操作">
+    <button type="button" class="pill-btn" id="btnTranslate" title="翻譯選取文字（英文單字顯示三色字首字根字尾）">譯</button>
+    <span class="divider" aria-hidden="true"></span>
+    <button type="button" class="pill-btn pill-btn--read" id="btnSpeak" title="使用 Google 地端自然語音直接朗讀">讀</button>
+  </div>
+  <script>
+    document.getElementById('btnTranslate').addEventListener('click', () => {
+      window.kzDesktop.triggerTranslate();
+    });
+    document.getElementById('btnSpeak').addEventListener('click', () => {
+      window.kzDesktop.triggerSpeak();
+    });
+  </script>
+</body>
+</html>

@@ -1,0 +1,466 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8">
+  <title>KZ翻譯 桌面常駐版</title>
+  <link rel="stylesheet" href="./styles.css">
+  <style>
+    .app-topbar {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      background-color: var(--bg-surface);
+      border-bottom: 1px solid var(--border-hairline);
+    }
+    .app-topbar-inner {
+      max-width: 1040px;
+      margin: 0 auto;
+      padding: 11px 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      flex-wrap: wrap;
+    }
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 9px;
+      font-weight: 700;
+      font-size: 16px;
+    }
+    .brand-tri {
+      display: inline-flex;
+      height: 22px;
+      border-radius: 4px;
+      overflow: hidden;
+      font-family: var(--font-word);
+      font-size: 12px;
+      font-weight: 700;
+    }
+    .brand-tri span {
+      display: inline-flex;
+      align-items: center;
+      padding: 0 5px;
+      color: var(--color-on-morph);
+    }
+    .tri-p { background-color: var(--morph-prefix); }
+    .tri-r { background-color: var(--morph-root); }
+    .tri-s { background-color: var(--morph-suffix); }
+
+    .tabs {
+      display: inline-flex;
+      background-color: var(--bg-subtle);
+      padding: 3px;
+      border-radius: var(--radius-sm);
+      gap: 2px;
+    }
+    .tab-btn {
+      border: none;
+      background: transparent;
+      color: var(--ink-secondary);
+      padding: 6px 14px;
+      border-radius: 4px;
+      font-size: 13.5px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    .tab-btn.is-active {
+      background-color: var(--bg-surface);
+      color: var(--ink-primary);
+      font-weight: 600;
+    }
+    .status-pill {
+      font-size: 12.5px;
+      padding: 4px 10px;
+      border-radius: var(--radius-pill);
+      border: 1px solid var(--border-hairline);
+      background-color: var(--bg-subtle);
+      color: var(--ink-secondary);
+    }
+    .main-container {
+      max-width: 1040px;
+      margin: 0 auto;
+      padding: 18px 20px 44px;
+    }
+    .tab-panel { display: none; }
+    .tab-panel.is-active { display: block; }
+
+    .surface {
+      background-color: var(--bg-surface);
+      border: 1px solid var(--border-hairline);
+      border-radius: var(--radius-md);
+      padding: 18px 20px;
+      margin-bottom: 16px;
+    }
+    .surface h2 {
+      margin: 0 0 12px;
+      font-size: 16px;
+      font-weight: 700;
+    }
+    .surface-desc {
+      margin: -6px 0 14px;
+      font-size: 13px;
+      color: var(--ink-secondary);
+    }
+    .mode-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+      margin-bottom: 14px;
+    }
+    .mode-option {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      padding: 13px 14px;
+      border-radius: var(--radius-sm);
+      border: 1.5px solid var(--border-hairline);
+      background-color: var(--bg-page);
+      cursor: pointer;
+      transition: border-color 130ms ease, background-color 130ms ease;
+    }
+    .mode-option.is-selected {
+      border-color: var(--accent-action);
+      background-color: var(--bg-surface);
+    }
+    .mode-option input { margin-top: 3px; }
+    .mode-title { font-weight: 600; font-size: 14px; margin-bottom: 3px; }
+    .mode-sub { font-size: 12.5px; color: var(--ink-secondary); }
+
+    .field-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 14px;
+    }
+    .field { margin-bottom: 12px; }
+    .field:last-child { margin-bottom: 0; }
+    .field label,
+    .field-group-label {
+      display: block;
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--ink-secondary);
+      margin-bottom: 5px;
+    }
+    .field input[type="text"],
+    .field input[type="password"],
+    .field input[type="url"],
+    .field select {
+      width: 100%;
+      padding: 8px 10px;
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-sm);
+      background-color: var(--bg-page);
+      font-size: 13.5px;
+    }
+    .field-hint {
+      margin-top: 4px;
+      font-size: 12px;
+      color: var(--ink-muted);
+    }
+    .checkbox-row {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 13.5px;
+      margin-right: 16px;
+      cursor: pointer;
+    }
+    .test-row {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      gap: 10px;
+    }
+    .test-input {
+      width: 100%;
+      padding: 9px 12px;
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-sm);
+      background-color: var(--bg-page);
+      font-size: 14.5px;
+    }
+    .chip-bar {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+      margin-top: 10px;
+      align-items: center;
+    }
+    .sample-chip {
+      border: 1px solid var(--border-hairline);
+      background-color: var(--bg-page);
+      padding: 3px 10px;
+      border-radius: var(--radius-pill);
+      font-size: 12.5px;
+      cursor: pointer;
+    }
+    .sample-chip:hover { background-color: var(--bg-hover); }
+
+    .wordbook-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 12px;
+      flex-wrap: wrap;
+    }
+    .wordbook-sheet {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      background-color: var(--bg-surface);
+      border: 1px solid var(--border-hairline);
+      border-radius: var(--radius-md);
+    }
+    .wordbook-item {
+      padding: 16px 18px;
+      border-bottom: 1px solid var(--border-hairline);
+    }
+    .wordbook-item:nth-child(odd) {
+      border-right: 1px solid var(--border-hairline);
+    }
+    .wordbook-item .morph-word-badge { font-size: 25px; }
+    .wordbook-actions {
+      display: flex;
+      gap: 6px;
+      margin-top: 10px;
+    }
+    .save-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-top: 10px;
+    }
+    .toast {
+      position: fixed;
+      bottom: 18px;
+      right: 18px;
+      z-index: 80;
+      padding: 9px 15px;
+      border-radius: var(--radius-sm);
+      background-color: var(--ink-primary);
+      color: var(--color-on-morph);
+      font-size: 13px;
+      display: none;
+    }
+    .toast.is-visible { display: block; }
+
+    @media (max-width: 780px) {
+      .mode-grid, .field-grid, .wordbook-sheet {
+        grid-template-columns: minmax(0, 1fr);
+      }
+      .wordbook-item:nth-child(odd) { border-right: none; }
+    }
+  </style>
+</head>
+<body>
+  <header class="app-topbar">
+    <div class="app-topbar-inner">
+      <div class="brand">
+        <span class="brand-tri" aria-hidden="true"><span class="tri-p">K</span><span class="tri-r">Z</span><span class="tri-s">譯</span></span>
+        <span>KZ翻譯 桌面常駐版</span>
+      </div>
+
+      <nav class="tabs" aria-label="主分頁">
+        <button type="button" class="tab-btn is-active" data-tab="trigger">全域劃詞與測試</button>
+        <button type="button" class="tab-btn" data-tab="wordbook">單字本 (<span id="wbCount">0</span>)</button>
+        <button type="button" class="tab-btn" data-tab="config">語言・AI・語音設定</button>
+      </nav>
+
+      <span class="status-pill" id="liveStatusPill">自動劃詞運行中</span>
+    </div>
+  </header>
+
+  <main class="main-container">
+    <!-- 分頁 1：全域選字觸發模式與即時測試 -->
+    <section id="panel-trigger" class="tab-panel is-active">
+      <div class="surface">
+        <h2>全域任意軟體選字觸發模式</h2>
+        <p class="surface-desc">在 Word、PDF、LINE、Excel、記事本、瀏覽器等任何可選字軟體皆可使用；按下 [譯] 時，純英文單字自動顯示「字首紅／字根藍／字尾綠」記憶卡，其他語言與長句則正常翻譯。</p>
+
+        <div class="mode-grid">
+          <label class="mode-option" id="modeCardAuto">
+            <input type="radio" name="triggerMode" value="auto">
+            <div>
+              <div class="mode-title">模式 1：滑鼠拖曳／雙擊選字自動顯示 [譯][讀]</div>
+              <div class="mode-sub">放開滑鼠左鍵後，游標旁立刻浮出 [譯][讀] 快捷按鈕（同時保留全域快捷鍵輔助）。</div>
+            </div>
+          </label>
+          <label class="mode-option" id="modeCardHotkey">
+            <input type="radio" name="triggerMode" value="hotkey">
+            <div>
+              <div class="mode-title">模式 2：僅按全域快捷鍵顯示 [譯][讀]</div>
+              <div class="mode-sub">關閉自動滑鼠監聽，避免日常複製貼上誤觸；選字後按下下方快捷鍵立即浮出 [譯][讀]。</div>
+            </div>
+          </label>
+        </div>
+
+        <div class="field-grid">
+          <div class="field">
+            <label for="cfgHotkey">全域快捷鍵（例如 Alt+Q、Ctrl+Shift+T）</label>
+            <input type="text" id="cfgHotkey" placeholder="Alt+Q">
+            <div class="field-hint" id="hotkeyStatusHint">目前生效快捷鍵：Alt+Q</div>
+          </div>
+          <div class="field">
+            <div class="field-group-label">常駐與執行控制</div>
+            <div style="padding-top:6px;">
+              <label class="checkbox-row"><input type="checkbox" id="cfgPaused">暫停全域監聽</label>
+              <label class="checkbox-row"><input type="checkbox" id="cfgAutoStart">開機自動靜默啟動至系統匣</label>
+            </div>
+            <div class="field-hint" id="dataDirHint">設定與單字本儲存於本機資料夾。</div>
+          </div>
+        </div>
+
+        <div class="save-bar">
+          <span class="field-hint">變更模式或快捷鍵後點擊儲存即立即生效。</span>
+          <button type="button" class="btn btn-primary" id="saveTriggerBtn">儲存觸發設定</button>
+        </div>
+      </div>
+
+      <!-- 即時測試面板 -->
+      <div class="surface">
+        <h2>即時查詢與樣式預覽測試</h2>
+        <div class="test-row">
+          <input type="text" id="testInput" class="test-input" placeholder="輸入英文單字（如 incredible）或其他語言（如 ありがとう、Bonjour、今天天氣真好）測試...">
+          <button type="button" class="btn btn-primary" id="runTestBtn">測試翻譯</button>
+        </div>
+        <div class="chip-bar">
+          <span class="field-hint" style="margin:0;">快速測試：</span>
+          <button type="button" class="sample-chip" data-sample="incredible">incredible（英文三色）</button>
+          <button type="button" class="sample-chip" data-sample="indifferent">indifferent（英文三色）</button>
+          <button type="button" class="sample-chip" data-sample="transportation">transportation（英文三色）</button>
+          <button type="button" class="sample-chip" data-sample="ありがとうございます">ありがとうございます（日文正常）</button>
+          <button type="button" class="sample-chip" data-sample="안녕하세요">안녕하세요（韓文正常）</button>
+          <button type="button" class="sample-chip" data-sample="Bonjour tout le monde">Bonjour（法文正常）</button>
+        </div>
+        <div id="testResultBox" style="margin-top:14px;"></div>
+      </div>
+    </section>
+
+    <!-- 分頁 2：雙欄印刷風單字本 -->
+    <section id="panel-wordbook" class="tab-panel">
+      <div class="wordbook-toolbar">
+        <input type="text" id="wbSearch" class="test-input" style="max-width:300px;" placeholder="搜尋單字、中文釋義或記憶技巧...">
+        <div style="display:flex;gap:8px;">
+          <button type="button" class="btn btn-sm" id="exportCsvBtn">匯出 CSV</button>
+          <button type="button" class="btn btn-sm" id="exportJsonBtn">匯出 JSON</button>
+        </div>
+      </div>
+      <div id="wbContainer"></div>
+    </section>
+
+    <!-- 分頁 3：語言、AI 模型、Google 地端語音與 Gmail 同步設定 -->
+    <section id="panel-config" class="tab-panel">
+      <div class="surface">
+        <h2>語言設定</h2>
+        <div class="field-grid">
+          <div class="field">
+            <label for="cfgUserLang">使用者語言（解釋與翻譯目標語）</label>
+            <select id="cfgUserLang"></select>
+          </div>
+          <div class="field">
+            <label for="cfgLearningLang">學習語言（目標練習語）</label>
+            <select id="cfgLearningLang"></select>
+          </div>
+        </div>
+      </div>
+
+      <div class="surface">
+        <h2>翻譯引擎與 AI 模型設定</h2>
+        <div class="field">
+          <label for="cfgEngine">預設翻譯引擎</label>
+          <select id="cfgEngine">
+            <option value="google">Google 免費端點（免金鑰）</option>
+            <option value="gemini">Google Gemini API</option>
+            <option value="openai">OpenAI / 相容 API</option>
+          </select>
+        </div>
+
+        <div class="field-grid">
+          <div class="field">
+            <label for="cfgGeminiModel">Google Gemini 模型</label>
+            <select id="cfgGeminiModel"></select>
+          </div>
+          <div class="field">
+            <label for="cfgGeminiApiKey">Google Gemini API Key</label>
+            <input type="password" id="cfgGeminiApiKey" placeholder="AIzaSy..." autocomplete="off">
+          </div>
+        </div>
+        <div class="field is-hidden" id="geminiCustomWrap">
+          <label for="cfgGeminiCustomModel">手動輸入自訂 Gemini 模型 ID</label>
+          <input type="text" id="cfgGeminiCustomModel" placeholder="例如：gemini-2.5-flash-lite">
+        </div>
+
+        <div class="field-grid">
+          <div class="field">
+            <label for="cfgOpenaiModel">OpenAI 模型</label>
+            <select id="cfgOpenaiModel"></select>
+          </div>
+          <div class="field">
+            <label for="cfgOpenaiApiKey">OpenAI API Key</label>
+            <input type="password" id="cfgOpenaiApiKey" placeholder="sk-..." autocomplete="off">
+          </div>
+        </div>
+        <div class="field is-hidden" id="openaiCustomWrap">
+          <label for="cfgOpenaiCustomModel">手動輸入自訂 OpenAI 模型 ID</label>
+          <input type="text" id="cfgOpenaiCustomModel" placeholder="例如：gpt-4.1-nano">
+        </div>
+        <div class="field">
+          <label for="cfgOpenaiBaseUrl">OpenAI 相容 Base URL</label>
+          <input type="url" id="cfgOpenaiBaseUrl" placeholder="https://api.openai.com/v1">
+        </div>
+      </div>
+
+      <div class="surface">
+        <h2>Google 地端自然語音發音</h2>
+        <div class="field-grid">
+          <div class="field">
+            <label for="cfgVoiceURI">地端語音引擎（優先選中 Google 地端語音）</label>
+            <select id="cfgVoiceURI"></select>
+            <div class="field-hint" id="voiceHint">正在掃描本機 Google 語音...</div>
+          </div>
+          <div class="field">
+            <label for="cfgTtsRate">預設朗讀語速</label>
+            <select id="cfgTtsRate">
+              <option value="1.1">1.1x（稍快）</option>
+              <option value="1.0">1.0x（標準）</option>
+              <option value="0.95">0.95x（清晰預設）</option>
+              <option value="0.85">0.85x（稍慢）</option>
+              <option value="0.75">0.75x（慢速學習）</option>
+            </select>
+          </div>
+        </div>
+        <div class="field">
+          <div class="field-group-label">英文多口音依序朗讀選項</div>
+          <label class="checkbox-row"><input type="checkbox" class="accent-chk" value="en-US">美式 (en-US)</label>
+          <label class="checkbox-row"><input type="checkbox" class="accent-chk" value="en-GB">英式 (en-GB)</label>
+          <label class="checkbox-row"><input type="checkbox" class="accent-chk" value="en-AU">澳洲 (en-AU)</label>
+          <button type="button" class="btn btn-sm" id="testVoiceBtn">試聽地端語音</button>
+        </div>
+      </div>
+
+      <div class="surface">
+        <h2>Gmail 草稿單字本同步（選填）</h2>
+        <div class="field-grid">
+          <div class="field">
+            <label for="cfgGmailSubject">Gmail 草稿主旨</label>
+            <input type="text" id="cfgGmailSubject" placeholder="查詢">
+          </div>
+          <div class="field">
+            <label for="cfgGmailUrl">Google Apps Script Web App URL</label>
+            <input type="url" id="cfgGmailUrl" placeholder="https://script.google.com/macros/s/.../exec">
+          </div>
+        </div>
+        <div class="save-bar">
+          <span class="field-hint">所有 API Key 與設定均僅儲存在本機，絕不上傳第三方伺服器。</span>
+          <button type="button" class="btn btn-primary" id="saveAllConfigBtn">儲存所有設定</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script src="./settings.js"></script>
+</body>
+</html>

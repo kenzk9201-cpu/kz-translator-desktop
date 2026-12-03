@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8">
+  <title>KZ TTS Worker</title>
+</head>
+<body>
+<script>
+/**
+ * tts-worker.html - 背景 Google 地端自然語音發音引擎
+ * 嚴格遵守規範：僅使用 window.speechSynthesis，強制將 Google + localService 地端語音排第一順位。
+ */
+(() => {
+  let cachedVoices = [];
+
+  function isMechanical(v) {
+    const n = String(v?.name || '').toLowerCase();
+    return n.includes('microsoft david') || n.includes('microsoft zira') || n.includes('microsoft mark') || n.includes('espeak');
+  }
+
+  function scoreVoice(v, targetLang = 'en-US') {
+    const name = String(v?.name || '').toLowerCase();
+    const uri = String(v?.voiceURI || '').toLowerCase();
+    const vLang = String(v?.lang || '').replace('_', '-').toLowerCase();
+    const tFull = String(targetLang || 'en-US').replace('_', '-').toLowerCase();
+    const tPrefix = tFull.split('-')[0];
+
+    let score = 0;
+    if (vLang === tFull) score += 500;
+    else if (vLang.startsWith(tPrefix)) score += 280;
+    else score -= 1000;
+
+    const isGoogle = name.includes('google') || uri.includes('google');
+    const isLocal = Boolean(v?.localService);
+    if (isGoogle && isLocal) score += 2000;
+    else if (isGoogle) score += 1300;
+    else if (isLocal) score += 300;
+
+    if (name.includes('natural') || name.includes('neural') || name.includes('enhanced') || name.includes('premium')) {
+      score += 450;
+    }
+    if (isMechanical(v)) score -= 1200;
+    return score;
+  }
+
+  function loadVoices() {
+    if (!('speechSynthesis' in window)) return [];
+    const list = window.speechSynthesis.getVoices() || [];
+    if (list.length > 0) cachedVoices = list;
+    return cachedVoices;
+  }
+
+  function detectLang(text, preferredLang = 'en-US') {
+    const s = String(text || '');
+    if (/[\u3040-\u30ff]/.test(s)) return 'ja-JP';
+    if (/[\uac00-\ud7af]/.test(s)) return 'ko-KR';
+    if (/[\u4e00-\u9fff]/.test(s)) return 'zh-TW';
+    if (/[àâçéèêëîïôùûüœ]/i.test(s)) return 'fr-FR';
+    if (/[äöüß]/i.test(s)) return 'de-DE';
+    if (/[ñ¿¡]/i.test(s)) return 'es-ES';
+    return preferredLang || 'en-US';
+  }
+
+  function pickVoice(targetLang, selectedURI) {
+    const all = cachedVoices.length > 0 ? cachedVoices : loadVoices();
+    if (all.length === 0) return null;
+    const tPrefix = String(targetLang).replace('_', '-').toLowerCase().split('-')[0];
+    if (selectedURI) {
+      const match = all.find((v) => v.voiceURI === selectedURI || v.name === selectedURI);
+      if (match && String(match.lang || '').replace('_', '-').toLowerCase().startsWith(tPrefix)) {
+        return match;
+      }
+    }
+    return [...all].sort((a, b) => scoreVoice(b, targetLang) - scoreVoice(a, targetLang))[0] || all[0];
+  }
+
+  function speakOne(text, lang, rate, isSlow, selectedURI) {
+    return new Promise((resolve) => {
+      if (!('speechSynthesis' in window) || !text) {
+        resolve();
+        return;
+      }
+      window.speechSynthesis.cancel();
+      const resolvedLang = detectLang(text, lang);
+      const voice = pickVoice(resolvedLang, selectedURI);
+      const utter = new SpeechSynthesisUtterance(text);
+      utter.lang = voice?.lang || resolvedLang;
+      utter.rate = isSlow ? Math.max(0.55, Math.min(0.72, Number(rate || 0.95) * 0.72)) : Number(rate || 0.95);
+      if (voice) utter.voice = voice;
+      let done = false;
+      const finish = () => { if (!done) { done = true; resolve(); } };
+      utter.onend = finish;
+      utter.onerror = finish;
+      window.speechSynthesis.speak(utter);
+      setTimeout(finish, Math.max(5000, text.length * 180));
+    });
+  }
+
+  if ('speechSynthesis' in window) {
+    loadVoices();
+    window.speechSynthesis.onvoiceschanged = loadVoices;
+  }
+
+  if (window.kzDesktop && window.kzDesktop.onTtsCommand) {
+    window.kzDesktop.onTtsCommand(async (cmd) => {
+      if (!cmd) return;
+      if (cmd.action === 'stop') {
+        if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+        return;
+      }
+      if (cmd.action === 'speak') {
+        const clean = String(cmd.text || '').trim();
+        if (!clean) return;
+        if (Array.isArray(cmd.multiAccents) && cmd.multiAccents.length > 1) {
+          for (const acc of cmd.multiAccents) {
+            await speakOne(clean, acc, cmd.rate, cmd.isSlow, '');
+          }
+        } else {
+          await speakOne(clean, cmd.lang, cmd.rate, cmd.isSlow, cmd.selectedVoiceURI);
+        }
+      }
+    });
+  }
+})();
+</script>
+</body>
+</html>

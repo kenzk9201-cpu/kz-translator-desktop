@@ -1,0 +1,353 @@
+/* ==========================================================================
+   styles.css - KZ翻譯 桌面常駐版共用設計系統
+   所有色票與字體統一 Token 化，精準還原參考圖「字首紅／字根藍／字尾綠＋記憶技巧」
+   ========================================================================== */
+
+:root {
+  --bg-page: #F6F5F1;
+  --bg-surface: #FFFFFF;
+  --bg-subtle: #EFEDE7;
+  --bg-hover: #E6E3DB;
+  --ink-primary: #1B2028;
+  --ink-secondary: #4D5562;
+  --ink-muted: #707885;
+  --border-hairline: #DEDBD2;
+  --border-strong: #C5C0B4;
+  --accent-action: #1B2028;
+  --accent-action-hover: #313946;
+  --accent-focus: #069EDF;
+  --status-ok: #1E7E34;
+  --status-err: #B91C1C;
+
+  /* 參考圖精準取樣之詞素色票 */
+  --morph-prefix: #C8151B;
+  --morph-root: #069EDF;
+  --morph-suffix: #2CA637;
+  --morph-tip-bg: #A59789;
+  --color-on-morph: #FFFFFF;
+
+  --font-sans: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, -apple-system, sans-serif;
+  --font-serif: "Noto Serif TC", "PMingLiU", "Georgia", "Times New Roman", serif;
+  --font-word: "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Consolas, monospace;
+
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-pill: 999px;
+}
+
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  overflow-x: clip;
+  background-color: var(--bg-page);
+  color: var(--ink-primary);
+  font-family: var(--font-sans);
+  font-size: 14.5px;
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent-focus);
+  outline-offset: 2px;
+}
+
+button, input, select, textarea {
+  font-family: inherit;
+  font-size: inherit;
+  color: inherit;
+}
+
+/* 通用按鈕 */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 7px 13px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background-color: var(--bg-surface);
+  color: var(--ink-primary);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 130ms ease, border-color 130ms ease, color 130ms ease;
+}
+
+.btn:hover {
+  background-color: var(--bg-subtle);
+}
+
+.btn-primary {
+  background-color: var(--accent-action);
+  border-color: var(--accent-action);
+  color: var(--color-on-morph);
+}
+
+.btn-primary:hover {
+  background-color: var(--accent-action-hover);
+  border-color: var(--accent-action-hover);
+}
+
+.btn-sm {
+  padding: 4px 9px;
+  font-size: 12.5px;
+}
+
+.btn.is-active {
+  background-color: var(--accent-action);
+  border-color: var(--accent-action);
+  color: var(--color-on-morph);
+}
+
+.btn svg {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+
+/* ==========================================================================
+   核心視覺：100% 還原參考圖樣式之「字首紅／字根藍／字尾綠＋記憶技巧」單字卡
+   ========================================================================== */
+.morph-entry {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 14px;
+  align-items: center;
+}
+
+.morph-word-badge {
+  display: inline-flex;
+  align-items: stretch;
+  font-family: var(--font-word);
+  font-size: 30px;
+  font-weight: 500;
+  line-height: 1.08;
+  letter-spacing: -0.01em;
+  user-select: text;
+}
+
+.morph-seg {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 0.5px 4px;
+  color: var(--color-on-morph);
+}
+
+.morph-seg:first-child { padding-left: 5px; }
+.morph-seg:last-child  { padding-right: 5px; }
+
+.morph-seg--prefix { background-color: var(--morph-prefix); }
+.morph-seg--root   { background-color: var(--morph-root); }
+.morph-seg--suffix { background-color: var(--morph-suffix); }
+
+.morph-entry-meta {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.morph-entry-head {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 7px;
+  font-family: var(--font-serif);
+  font-size: 16px;
+  line-height: 1.42;
+}
+
+.morph-phonetic {
+  font-family: var(--font-serif);
+  font-size: 15px;
+  color: var(--ink-primary);
+}
+
+.morph-pos {
+  font-family: var(--font-serif);
+  font-style: italic;
+  font-size: 15.5px;
+}
+
+.morph-meaning {
+  font-family: var(--font-serif);
+  font-size: 16.5px;
+  font-weight: 500;
+}
+
+.morph-entry-tip {
+  display: block;
+  font-family: var(--font-serif);
+  font-size: 14.5px;
+  line-height: 1.5;
+  color: var(--ink-primary);
+}
+
+.morph-tip-pill {
+  display: inline-block;
+  vertical-align: 1px;
+  margin-right: 6px;
+  background-color: var(--morph-tip-bg);
+  color: var(--color-on-morph);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.2;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+}
+
+.morph-tip-key {
+  font-family: var(--font-word);
+  font-weight: 600;
+}
+
+.morph-tip-key--prefix { color: var(--morph-prefix); }
+.morph-tip-key--root   { color: var(--morph-root); }
+.morph-tip-key--suffix { color: var(--morph-suffix); }
+
+.morph-breakdown-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.morph-detail-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-hairline);
+  background-color: var(--bg-page);
+  font-size: 12.5px;
+}
+
+.morph-detail-role {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 1px 5px;
+  border-radius: 3px;
+  color: var(--color-on-morph);
+}
+
+.morph-detail-role--prefix { background-color: var(--morph-prefix); }
+.morph-detail-role--root   { background-color: var(--morph-root); }
+.morph-detail-role--suffix { background-color: var(--morph-suffix); }
+
+/* 非英文單字／其他語言之標準翻譯樣式 */
+.normal-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+
+.normal-source {
+  font-size: 15.5px;
+  font-weight: 700;
+  color: var(--ink-primary);
+  word-break: break-word;
+}
+
+.normal-lang-tag {
+  font-size: 12px;
+  color: var(--ink-secondary);
+  background-color: var(--bg-subtle);
+  border: 1px solid var(--border-hairline);
+  padding: 1px 8px;
+  border-radius: var(--radius-pill);
+  flex-shrink: 0;
+}
+
+.normal-phonetic {
+  font-size: 13px;
+  color: var(--ink-muted);
+  margin-bottom: 6px;
+}
+
+.normal-translation {
+  font-size: 16px;
+  line-height: 1.65;
+  color: var(--ink-primary);
+  background-color: var(--bg-page);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.normal-extra-pos {
+  margin-top: 8px;
+  font-size: 13px;
+  color: var(--ink-secondary);
+}
+
+/* 例句清單 */
+.examples-block {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-hairline);
+}
+
+.examples-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+  margin-bottom: 7px;
+}
+
+.example-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: start;
+  padding: 8px 10px;
+  margin-bottom: 6px;
+  border-radius: var(--radius-sm);
+  background-color: var(--bg-page);
+  border: 1px solid var(--border-hairline);
+}
+
+.example-item:last-child { margin-bottom: 0; }
+
+.example-en {
+  font-size: 13.5px;
+  color: var(--ink-primary);
+}
+
+.example-en mark {
+  background: transparent;
+  color: var(--morph-root);
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.example-zh {
+  font-size: 12.5px;
+  color: var(--ink-secondary);
+  margin-top: 2px;
+}
+
+.is-hidden {
+  display: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}
