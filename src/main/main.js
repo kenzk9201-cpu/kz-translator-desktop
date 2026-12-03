@@ -35,6 +35,12 @@ const {
 } = require('./settingsStore');
 const { SelectionWatcher } = require('./selectionWatcher');
 const { lookupText, syncCardToGmailDraft } = require('./translatorService');
+const {
+  TTS_ENGINES,
+  EDGE_VOICES_BY_LANG,
+  GEMINI_TTS_VOICES,
+  synthesizeNaturalSpeech
+} = require('./ttsService');
 const Morpheme = require('../shared/morphemeEngine');
 
 app.setName('KZ翻譯 桌面版');
@@ -291,21 +297,40 @@ async function handleOpenTranslationPopover(text, anchorX, anchorY) {
 }
 
 /**
- * 透過背景 Google 地端語音視窗發音（嚴格使用 window.speechSynthesis，零外部機械 TTS）
+ * 透過自然人聲引擎（Edge 自然神經人聲 / Gemini 自然人聲，離線自動降級地端語音）進行發音
  */
-function dispatchLocalSpeak(payload) {
+async function dispatchLocalSpeak(payload) {
+  const clean = String(payload?.text || '').trim();
+  if (!clean) return;
+
+  const baseRate = Number(payload?.rate || settings.ttsRate || 0.95);
+  const playRate = payload?.isSlow ? Math.max(0.65, Math.min(0.76, baseRate * 0.75)) : baseRate;
+  const accents = Array.isArray(payload?.multiAccents) && payload.multiAccents.length > 1
+    ? payload.multiAccents
+    : [payload?.lang || settings.learningLang || 'en-US'];
+
+  const items = [];
+  for (const acc of accents) {
+    const res = await synthesizeNaturalSpeech(
+      clean,
+      {
+        lang: acc,
+        ttsEngine: payload?.ttsEngine || settings.ttsEngine || 'edge-neural',
+        edgeVoice: payload?.edgeVoice || ''
+      },
+      settings
+    );
+    if (res && res.audioDataUrl) {
+      items.push({ audioDataUrl: res.audioDataUrl, rate: playRate });
+    } else {
+      items.push({ fallbackText: clean, lang: res?.lang || acc, rate: playRate });
+    }
+  }
+
   const win = ensureTtsWindow();
   const send = () => {
     if (win && !win.isDestroyed()) {
-      win.webContents.send('kz:tts-command', {
-        action: 'speak',
-        text: payload.text || '',
-        lang: payload.lang || settings.learningLang || 'en-US',
-        rate: Number(payload.rate || settings.ttsRate || 0.95),
-        isSlow: Boolean(payload.isSlow),
-        selectedVoiceURI: payload.selectedVoiceURI !== undefined ? payload.selectedVoiceURI : (settings.selectedVoiceURI || ''),
-        multiAccents: Array.isArray(payload.multiAccents) ? payload.multiAccents : null
-      });
+      win.webContents.send('kz:tts-command', { action: 'play_queue', items });
     }
   };
   if (win.webContents.isLoading()) {
@@ -474,7 +499,10 @@ function setupIpcHandlers() {
       USER_LANGUAGES,
       LEARNING_LANGUAGES,
       GEMINI_MODELS,
-      OPENAI_MODELS
+      OPENAI_MODELS,
+      TTS_ENGINES,
+      EDGE_VOICES_BY_LANG,
+      GEMINI_TTS_VOICES
     }
   }));
 
@@ -612,7 +640,15 @@ app.whenReady().then(() => {
   ensurePopoverWindow();
 
   watcher = new SelectionWatcher({
-    isOwnPid: (pid) => pid === process.pid,
+    isOwnPid: (pid) => {
+      if (!pid) return false;
+      if (pid === process.pid) return true;
+      try {
+        return app.getAppMetrics().some((m) => m.pid === pid);
+      } catch (_) {
+        return false;
+      }
+    },
     onSelection: (info) => showTriggerNearCursor(info),
     onClickOutside: () => {
       hideTriggerWindow();

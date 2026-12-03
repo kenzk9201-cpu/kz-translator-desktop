@@ -27,6 +27,7 @@ const {
   createStore
 } = require('../src/main/settingsStore');
 const { lookupText } = require('../src/main/translatorService');
+const { synthesizeNaturalSpeech } = require('../src/main/ttsService');
 
 async function run() {
   let passed = 0;
@@ -43,6 +44,7 @@ async function run() {
       'src/main/settingsStore.js',
       'src/main/selectionWatcher.js',
       'src/main/translatorService.js',
+      'src/main/ttsService.js',
       'src/main/main.js',
       'src/preload/preload.js',
       'src/renderer/popover.js',
@@ -52,6 +54,15 @@ async function run() {
       const code = fs.readFileSync(path.join(ROOT, rel), 'utf8');
       new vm.Script(code, { filename: rel });
     }
+  });
+
+  // 1b. 檢查 start-win.bat 為純 ASCII + CRLF 且採背景分離啟動（不殘留黑視窗、零亂碼）
+  check('start-win.bat 純 ASCII + CRLF + 背景分離啟動檢查', () => {
+    const raw = fs.readFileSync(path.join(ROOT, 'start-win.bat'));
+    const str = raw.toString('ascii');
+    assert.ok(Buffer.from(str, 'ascii').equals(raw), 'start-win.bat 不可含非 ASCII 位元組');
+    assert.ok(str.includes('\r\n'), 'start-win.bat 必須使用 CRLF');
+    assert.ok(str.includes('start ""') && str.includes('electron.exe'), 'start-win.bat 必須背景啟動 electron.exe');
   });
 
   // 2. 檢查三色詞素拆解與條件判斷（僅純英文單字才拆解，其他語言與長句絕不拆解）
@@ -160,6 +171,13 @@ async function run() {
   assert.strictEqual(sentCard.morpheme, null);
   passed++;
   console.log(`[PASS] 實測 lookupText(英文長句) -> displayMode=${sentCard.displayMode}, translation=${sentCard.translation}`);
+
+  // 8. 實測 Edge 自然神經人聲合成（告別生硬機械 SAPI 音）
+  const voiceRes = await synthesizeNaturalSpeech('incredible', {}, DEFAULT_SETTINGS);
+  assert.ok(voiceRes.audioDataUrl && voiceRes.audioDataUrl.startsWith('data:audio/mpeg;base64,'), '應回傳 Edge 自然神經人聲 MP3 DataURL');
+  assert.ok(voiceRes.audioDataUrl.length > 1000, '音訊資料長度應大於 1000 bytes');
+  passed++;
+  console.log(`[PASS] 實測自然人聲合成 -> engine=${voiceRes.engine}, voice=${voiceRes.voiceUsed}, dataUrlLen=${voiceRes.audioDataUrl.length}`);
 
   console.log(`\nALL ${passed} TESTS PASSED!`);
 }

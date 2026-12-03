@@ -192,9 +192,12 @@ class SelectionWatcher {
     if (msg.type === 'selection_gesture') {
       if (!this.enabled) return;
       if (this.handlers.isOwnPid && this.handlers.isOwnPid(msg.pid)) return;
-      // 使用 Electron DPI 獨立座標（screen.getCursorScreenPoint）確保多螢幕與 125%/150% 縮放精準定位
+      // 使用 Electron DPI 獨立座標（screen.getCursorScreenPoint）確保多螢幕與縮放精準定位
+      // 略等 55ms 讓 Chrome / Word / PDF / LINE 等視窗完成滑鼠反白選取提交後再取字
       const dipPt = screen.getCursorScreenPoint();
-      this.captureSelectedTextAt(dipPt.x, dipPt.y, false);
+      setTimeout(() => {
+        this.captureSelectedTextAt(dipPt.x, dipPt.y, false);
+      }, 55);
     }
   }
 

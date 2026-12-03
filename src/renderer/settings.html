@@ -413,13 +413,19 @@
       </div>
 
       <div class="surface">
-        <h2>Google 地端自然語音發音</h2>
+        <h2>自然人聲語音發音設定（告別 Windows 機械音）</h2>
         <div class="field-grid">
           <div class="field">
-            <label for="cfgVoiceURI">地端語音引擎（優先選中 Google 地端語音）</label>
-            <select id="cfgVoiceURI"></select>
-            <div class="field-hint" id="voiceHint">正在掃描本機 Google 語音...</div>
+            <label for="cfgTtsEngine">發音引擎</label>
+            <select id="cfgTtsEngine"></select>
+            <div class="field-hint">預設使用 Edge 自然神經人聲（免費免金鑰，離線時自動備援地端語音）。</div>
           </div>
+          <div class="field">
+            <label for="cfgEdgeEnglishVoice">預設英文自然聲線</label>
+            <select id="cfgEdgeEnglishVoice"></select>
+          </div>
+        </div>
+        <div class="field-grid">
           <div class="field">
             <label for="cfgTtsRate">預設朗讀語速</label>
             <select id="cfgTtsRate">
@@ -430,13 +436,17 @@
               <option value="0.75">0.75x（慢速學習）</option>
             </select>
           </div>
+          <div class="field">
+            <label for="cfgGeminiTtsVoice">Gemini 自然聲線（切換為 Gemini 引擎時生效）</label>
+            <select id="cfgGeminiTtsVoice"></select>
+          </div>
         </div>
         <div class="field">
           <div class="field-group-label">英文多口音依序朗讀選項</div>
           <label class="checkbox-row"><input type="checkbox" class="accent-chk" value="en-US">美式 (en-US)</label>
           <label class="checkbox-row"><input type="checkbox" class="accent-chk" value="en-GB">英式 (en-GB)</label>
           <label class="checkbox-row"><input type="checkbox" class="accent-chk" value="en-AU">澳洲 (en-AU)</label>
-          <button type="button" class="btn btn-sm" id="testVoiceBtn">試聽地端語音</button>
+          <button type="button" class="btn btn-sm" id="testVoiceBtn">試聽自然人聲</button>
         </div>
       </div>
 

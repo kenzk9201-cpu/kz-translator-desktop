@@ -67,7 +67,10 @@ const DEFAULT_SETTINGS = {
   openaiBaseUrl: 'https://api.openai.com/v1',
   openaiModel: 'gpt-4o-mini',
   openaiCustomModel: '',
-  // Google 地端自然語音設定
+  // 自然語音發音設定（預設採用 Edge 自然神經人聲，徹底擺脫 Windows 機械 SAPI 語音）
+  ttsEngine: 'edge-neural', // 'edge-neural' | 'google-gemini' | 'system-local'
+  edgeEnglishVoice: 'en-US-JennyNeural',
+  geminiTtsVoice: 'Kore',
   ttsRate: 0.95,
   selectedVoiceURI: '',
   multiEnglishAccents: ['en-US'],

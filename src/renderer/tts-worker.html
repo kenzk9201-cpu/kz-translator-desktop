@@ -2,121 +2,98 @@
 <html lang="zh-TW">
 <head>
   <meta charset="UTF-8">
-  <title>KZ TTS Worker</title>
+  <title>KZ Natural Audio Worker</title>
 </head>
 <body>
 <script>
 /**
- * tts-worker.html - 背景 Google 地端自然語音發音引擎
- * 嚴格遵守規範：僅使用 window.speechSynthesis，強制將 Google + localService 地端語音排第一順位。
+ * tts-worker.html - 自然人聲音訊播放與離線地端語音備援視窗
+ * 優先播放主程序合成的 Edge 自然神經人聲 / Google Gemini 自然人聲 MP3/WAV；
+ * 僅在無網路或明確選擇地端語音時，才優雅降級至 window.speechSynthesis。
  */
 (() => {
-  let cachedVoices = [];
+  let activeAudio = null;
+  let playToken = 0;
 
-  function isMechanical(v) {
-    const n = String(v?.name || '').toLowerCase();
-    return n.includes('microsoft david') || n.includes('microsoft zira') || n.includes('microsoft mark') || n.includes('espeak');
-  }
-
-  function scoreVoice(v, targetLang = 'en-US') {
-    const name = String(v?.name || '').toLowerCase();
-    const uri = String(v?.voiceURI || '').toLowerCase();
-    const vLang = String(v?.lang || '').replace('_', '-').toLowerCase();
-    const tFull = String(targetLang || 'en-US').replace('_', '-').toLowerCase();
-    const tPrefix = tFull.split('-')[0];
-
-    let score = 0;
-    if (vLang === tFull) score += 500;
-    else if (vLang.startsWith(tPrefix)) score += 280;
-    else score -= 1000;
-
-    const isGoogle = name.includes('google') || uri.includes('google');
-    const isLocal = Boolean(v?.localService);
-    if (isGoogle && isLocal) score += 2000;
-    else if (isGoogle) score += 1300;
-    else if (isLocal) score += 300;
-
-    if (name.includes('natural') || name.includes('neural') || name.includes('enhanced') || name.includes('premium')) {
-      score += 450;
+  function stopAll() {
+    playToken++;
+    if (activeAudio) {
+      try {
+        activeAudio.pause();
+        activeAudio.src = '';
+      } catch (_) {}
+      activeAudio = null;
     }
-    if (isMechanical(v)) score -= 1200;
-    return score;
-  }
-
-  function loadVoices() {
-    if (!('speechSynthesis' in window)) return [];
-    const list = window.speechSynthesis.getVoices() || [];
-    if (list.length > 0) cachedVoices = list;
-    return cachedVoices;
-  }
-
-  function detectLang(text, preferredLang = 'en-US') {
-    const s = String(text || '');
-    if (/[\u3040-\u30ff]/.test(s)) return 'ja-JP';
-    if (/[\uac00-\ud7af]/.test(s)) return 'ko-KR';
-    if (/[\u4e00-\u9fff]/.test(s)) return 'zh-TW';
-    if (/[àâçéèêëîïôùûüœ]/i.test(s)) return 'fr-FR';
-    if (/[äöüß]/i.test(s)) return 'de-DE';
-    if (/[ñ¿¡]/i.test(s)) return 'es-ES';
-    return preferredLang || 'en-US';
-  }
-
-  function pickVoice(targetLang, selectedURI) {
-    const all = cachedVoices.length > 0 ? cachedVoices : loadVoices();
-    if (all.length === 0) return null;
-    const tPrefix = String(targetLang).replace('_', '-').toLowerCase().split('-')[0];
-    if (selectedURI) {
-      const match = all.find((v) => v.voiceURI === selectedURI || v.name === selectedURI);
-      if (match && String(match.lang || '').replace('_', '-').toLowerCase().startsWith(tPrefix)) {
-        return match;
-      }
+    if ('speechSynthesis' in window) {
+      try { window.speechSynthesis.cancel(); } catch (_) {}
     }
-    return [...all].sort((a, b) => scoreVoice(b, targetLang) - scoreVoice(a, targetLang))[0] || all[0];
   }
 
-  function speakOne(text, lang, rate, isSlow, selectedURI) {
+  function playAudioUrl(dataUrl, rate = 1.0, token = 0) {
     return new Promise((resolve) => {
-      if (!('speechSynthesis' in window) || !text) {
+      if (token !== playToken || !dataUrl) { resolve(); return; }
+      const audio = new Audio(dataUrl);
+      activeAudio = audio;
+      audio.playbackRate = Math.max(0.5, Math.min(1.6, Number(rate || 1.0)));
+      const done = () => {
+        if (activeAudio === audio) activeAudio = null;
         resolve();
-        return;
-      }
-      window.speechSynthesis.cancel();
-      const resolvedLang = detectLang(text, lang);
-      const voice = pickVoice(resolvedLang, selectedURI);
-      const utter = new SpeechSynthesisUtterance(text);
-      utter.lang = voice?.lang || resolvedLang;
-      utter.rate = isSlow ? Math.max(0.55, Math.min(0.72, Number(rate || 0.95) * 0.72)) : Number(rate || 0.95);
-      if (voice) utter.voice = voice;
-      let done = false;
-      const finish = () => { if (!done) { done = true; resolve(); } };
-      utter.onend = finish;
-      utter.onerror = finish;
-      window.speechSynthesis.speak(utter);
-      setTimeout(finish, Math.max(5000, text.length * 180));
+      };
+      audio.onended = done;
+      audio.onerror = done;
+      audio.play().catch(done);
     });
   }
 
-  if ('speechSynthesis' in window) {
-    loadVoices();
-    window.speechSynthesis.onvoiceschanged = loadVoices;
+  function speakLocalFallback(text, lang, rate, token) {
+    return new Promise((resolve) => {
+      if (token !== playToken || !('speechSynthesis' in window) || !text) { resolve(); return; }
+      window.speechSynthesis.cancel();
+      const voices = window.speechSynthesis.getVoices() || [];
+      const prefix = String(lang || 'en-US').toLowerCase().split('-')[0];
+      const best = voices
+        .filter((v) => String(v.lang || '').replace('_', '-').toLowerCase().startsWith(prefix))
+        .sort((a, b) => {
+          const score = (v) => {
+            const n = String(v.name || '').toLowerCase();
+            let sc = 0;
+            if (n.includes('google') && v.localService) sc += 2000;
+            else if (n.includes('google')) sc += 1200;
+            if (n.includes('natural') || n.includes('neural')) sc += 500;
+            if (n.includes('david') || n.includes('zira') || n.includes('espeak')) sc -= 1000;
+            return sc;
+          };
+          return score(b) - score(a);
+        })[0];
+      const utter = new SpeechSynthesisUtterance(text);
+      utter.lang = best?.lang || lang || 'en-US';
+      utter.rate = Number(rate || 0.95);
+      if (best) utter.voice = best;
+      utter.onend = () => resolve();
+      utter.onerror = () => resolve();
+      window.speechSynthesis.speak(utter);
+      setTimeout(resolve, Math.max(4000, text.length * 160));
+    });
   }
 
   if (window.kzDesktop && window.kzDesktop.onTtsCommand) {
     window.kzDesktop.onTtsCommand(async (cmd) => {
       if (!cmd) return;
       if (cmd.action === 'stop') {
-        if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+        stopAll();
         return;
       }
-      if (cmd.action === 'speak') {
-        const clean = String(cmd.text || '').trim();
-        if (!clean) return;
-        if (Array.isArray(cmd.multiAccents) && cmd.multiAccents.length > 1) {
-          for (const acc of cmd.multiAccents) {
-            await speakOne(clean, acc, cmd.rate, cmd.isSlow, '');
+      if (cmd.action === 'play_queue') {
+        stopAll();
+        const myToken = playToken;
+        const items = Array.isArray(cmd.items) ? cmd.items : [];
+        for (const item of items) {
+          if (myToken !== playToken) break;
+          if (item.audioDataUrl) {
+            await playAudioUrl(item.audioDataUrl, item.rate || 1.0, myToken);
+          } else if (item.fallbackText) {
+            await speakLocalFallback(item.fallbackText, item.lang, item.rate || 0.95, myToken);
           }
-        } else {
-          await speakOne(clean, cmd.lang, cmd.rate, cmd.isSlow, cmd.selectedVoiceURI);
         }
       }
     });

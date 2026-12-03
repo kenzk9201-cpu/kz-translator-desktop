@@ -45,8 +45,9 @@
     cfgOpenaiCustomModel: document.getElementById('cfgOpenaiCustomModel'),
     cfgOpenaiBaseUrl: document.getElementById('cfgOpenaiBaseUrl'),
     cfgOpenaiApiKey: document.getElementById('cfgOpenaiApiKey'),
-    cfgVoiceURI: document.getElementById('cfgVoiceURI'),
-    voiceHint: document.getElementById('voiceHint'),
+    cfgTtsEngine: document.getElementById('cfgTtsEngine'),
+    cfgEdgeEnglishVoice: document.getElementById('cfgEdgeEnglishVoice'),
+    cfgGeminiTtsVoice: document.getElementById('cfgGeminiTtsVoice'),
     cfgTtsRate: document.getElementById('cfgTtsRate'),
     testVoiceBtn: document.getElementById('testVoiceBtn'),
     cfgGmailSubject: document.getElementById('cfgGmailSubject'),
@@ -183,6 +184,9 @@
     el.cfgOpenaiCustomModel.value = s.openaiCustomModel || '';
     el.cfgOpenaiBaseUrl.value = s.openaiBaseUrl || 'https://api.openai.com/v1';
     el.cfgOpenaiApiKey.value = s.openaiApiKey || '';
+    el.cfgTtsEngine.value = s.ttsEngine || 'edge-neural';
+    el.cfgEdgeEnglishVoice.value = s.edgeEnglishVoice || 'en-US-JennyNeural';
+    el.cfgGeminiTtsVoice.value = s.geminiTtsVoice || 'Kore';
     el.cfgTtsRate.value = String(s.ttsRate || 0.95);
     el.cfgGmailSubject.value = s.gmailDraftSubject || '查詢';
     el.cfgGmailUrl.value = s.gmailWebAppUrl || '';
@@ -192,7 +196,6 @@
     });
     el.geminiCustomWrap.classList.toggle('is-hidden', el.cfgGeminiModel.value !== '__custom__');
     el.openaiCustomWrap.classList.toggle('is-hidden', el.cfgOpenaiModel.value !== '__custom__');
-    populateVoiceList();
     updateStatusPill();
   }
 
@@ -213,8 +216,10 @@
       openaiCustomModel: el.cfgOpenaiCustomModel.value.trim(),
       openaiBaseUrl: el.cfgOpenaiBaseUrl.value.trim() || 'https://api.openai.com/v1',
       openaiApiKey: el.cfgOpenaiApiKey.value.trim(),
+      ttsEngine: el.cfgTtsEngine.value || 'edge-neural',
+      edgeEnglishVoice: el.cfgEdgeEnglishVoice.value || 'en-US-JennyNeural',
+      geminiTtsVoice: el.cfgGeminiTtsVoice.value || 'Kore',
       ttsRate: Number(el.cfgTtsRate.value || 0.95),
-      selectedVoiceURI: el.cfgVoiceURI.value || '',
       multiEnglishAccents: checkedAccents.length > 0 ? checkedAccents : ['en-US'],
       gmailDraftSubject: el.cfgGmailSubject.value.trim() || '查詢',
       gmailWebAppUrl: el.cfgGmailUrl.value.trim()
@@ -332,10 +337,17 @@
       .map((m) => `<option value="${m.id}">${escapeHtml(m.label)}</option>`).join('');
     el.cfgOpenaiModel.innerHTML = boot.constants.OPENAI_MODELS
       .map((m) => `<option value="${m.id}">${escapeHtml(m.label)}</option>`).join('');
-
-    if ('speechSynthesis' in window) {
-      window.speechSynthesis.onvoiceschanged = populateVoiceList;
-    }
+    el.cfgTtsEngine.innerHTML = boot.constants.TTS_ENGINES
+      .map((t) => `<option value="${t.id}">${escapeHtml(t.label)}</option>`).join('');
+    const enVoices = [
+      ...(boot.constants.EDGE_VOICES_BY_LANG['en-US'] || []),
+      ...(boot.constants.EDGE_VOICES_BY_LANG['en-GB'] || []),
+      ...(boot.constants.EDGE_VOICES_BY_LANG['en-AU'] || [])
+    ];
+    el.cfgEdgeEnglishVoice.innerHTML = enVoices
+      .map((v) => `<option value="${v.id}">${escapeHtml(v.label)}</option>`).join('');
+    el.cfgGeminiTtsVoice.innerHTML = boot.constants.GEMINI_TTS_VOICES
+      .map((v) => `<option value="${v.id}">${escapeHtml(v.label)}</option>`).join('');
 
     applySettingsToForm(state.settings);
     renderWordbook();
@@ -360,13 +372,13 @@
     el.cfgOpenaiModel.addEventListener('change', () => {
       el.openaiCustomWrap.classList.toggle('is-hidden', el.cfgOpenaiModel.value !== '__custom__');
     });
-    el.cfgLearningLang.addEventListener('change', populateVoiceList);
     el.testVoiceBtn.addEventListener('click', () => {
       window.kzDesktop.speakText({
         text: 'incredible, indifferent',
         lang: el.cfgLearningLang.value,
         rate: Number(el.cfgTtsRate.value || 0.95),
-        selectedVoiceURI: el.cfgVoiceURI.value
+        ttsEngine: el.cfgTtsEngine.value,
+        edgeVoice: el.cfgEdgeEnglishVoice.value
       });
     });
 

@@ -1,8 +1,8 @@
-﻿# win-selection-watcher.ps1 - Windows 全域滑鼠選字監聽與安全取字輔助引擎
-# 功能：
-#   1. 透過 Win32 SetWindowsHookEx(WH_MOUSE_LL) 偵測任意視窗的拖曳選字與雙擊選字放開事件（閒置 CPU ~0%）
-#   2. 支援透過 UI Automation (TextPattern) 在不干擾剪貼簿下讀取選取文字
-#   3. 支援安全發送 Ctrl+C (SendInput) 並回傳剪貼簿序號供 Electron 無損備份與還原剪貼簿
+﻿# win-selection-watcher.ps1 - Windows 全域滑鼠選字監聽與 64 位元精準 SendInput 取字引擎
+# 修正重點：
+#   1. InputUnion 補齊 MOUSEINPUT (32 bytes) 使 64 位元 Marshal.SizeOf(typeof(INPUT)) 精確等於 40 bytes，
+#      徹底解決 Chrome / Word / PDF / LINE / VS Code 等非記事本軟體 SendInput(Ctrl+C) 靜默失敗問題。
+#   2. 滑鼠拖曳門檻調整為 6px 並於取字前給予 55ms 穩定等待，確保所有視窗完成反白選取後才讀取。
 
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 [Console]::InputEncoding = [System.Text.Encoding]::UTF8
@@ -33,7 +33,6 @@ public class KzSelectionHost {
     private static bool _mouseDown = false;
     private static int _downX = 0;
     private static int _downY = 0;
-    private static long _downTick = 0;
     private static long _lastUpTick = 0;
     private static int _lastUpX = 0;
     private static int _lastUpY = 0;
@@ -55,15 +54,15 @@ public class KzSelectionHost {
         public IntPtr dwExtraInfo;
     }
 
+    // 完整定義 Win32 MOUSEINPUT / KEYBDINPUT / HARDWAREINPUT，確保 x64 下 sizeof(INPUT) === 40 bytes
     [StructLayout(LayoutKind.Sequential)]
-    private struct INPUT {
-        public uint type;
-        public InputUnion u;
-    }
-
-    [StructLayout(LayoutKind.Explicit)]
-    private struct InputUnion {
-        [FieldOffset(0)] public KEYBDINPUT ki;
+    private struct MOUSEINPUT {
+        public int dx;
+        public int dy;
+        public uint mouseData;
+        public uint dwFlags;
+        public uint time;
+        public IntPtr dwExtraInfo;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -73,6 +72,26 @@ public class KzSelectionHost {
         public uint dwFlags;
         public uint time;
         public IntPtr dwExtraInfo;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct HARDWAREINPUT {
+        public uint uMsg;
+        public ushort wParamL;
+        public ushort wParamH;
+    }
+
+    [StructLayout(LayoutKind.Explicit)]
+    private struct InputUnion {
+        [FieldOffset(0)] public MOUSEINPUT mi;
+        [FieldOffset(0)] public KEYBDINPUT ki;
+        [FieldOffset(0)] public HARDWAREINPUT hi;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct INPUT {
+        public uint type;
+        public InputUnion u;
     }
 
     private const uint INPUT_KEYBOARD = 1;
@@ -163,7 +182,6 @@ public class KzSelectionHost {
                 _mouseDown = true;
                 _downX = info.pt.x;
                 _downY = info.pt.y;
-                _downTick = Environment.TickCount;
             } else if (msg == WM_LBUTTONUP && _mouseDown) {
                 _mouseDown = false;
                 long now = Environment.TickCount;
@@ -173,11 +191,11 @@ public class KzSelectionHost {
                 string cls;
                 uint pid = GetPidAtPoint(info.pt, out cls);
 
-                // 忽略桌面工作列與開始選單背景點擊
+                // 忽略工作列與桌面背景點擊，保留其他所有視窗（Chrome / Word / PDF / LINE / VS Code / Notes 等）
                 bool isShellChrome = cls == "Shell_TrayWnd" || cls == "Progman" || cls == "WorkerW";
 
-                bool isDrag = dist >= 10.0;
-                bool isDblClick = (now - _lastUpTick) <= 420 && Math.Abs(info.pt.x - _lastUpX) <= 6 && Math.Abs(info.pt.y - _lastUpY) <= 6;
+                bool isDrag = dist >= 6.0;
+                bool isDblClick = (now - _lastUpTick) <= 450 && Math.Abs(info.pt.x - _lastUpX) <= 8 && Math.Abs(info.pt.y - _lastUpY) <= 8;
 
                 _lastUpTick = now;
                 _lastUpX = info.pt.x;
@@ -216,14 +234,14 @@ public class KzSelectionHost {
                 }
             }
         } catch {
-            // 部分軟體（如 PDF 閱讀器或舊版視窗）未實作 UIA TextPattern，交由剪貼簿備援
+            // 非 UIA TextPattern 軟體（Chrome / PDF / LINE / Word 部分視圖）改由下方精準 SendInput(Ctrl+C) 讀取
         }
         return "";
     }
 
-    private static void SendCtrlC() {
-        // 若使用者剛按下 Alt+Q 快捷鍵且 Alt 鍵尚未完全放開，先釋放修飾鍵再送出 Ctrl+C
-        for (int i = 0; i < 12; i++) {
+    private static uint SendCtrlC() {
+        // 等待使用者放開 Alt/Shift（例如從全域快捷鍵 Alt+Q 觸發時）
+        for (int i = 0; i < 14; i++) {
             bool altDown = (GetAsyncKeyState(VK_MENU) & 0x8000) != 0;
             bool shiftDown = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
             if (!altDown && !shiftDown) break;
@@ -240,7 +258,7 @@ public class KzSelectionHost {
         inputs[3].type = INPUT_KEYBOARD;
         inputs[3].u.ki = new KEYBDINPUT { wVk = VK_CONTROL, dwFlags = KEYEVENTF_KEYUP };
 
-        SendInput((uint)inputs.Length, inputs, Marshal.SizeOf(typeof(INPUT)));
+        return SendInput((uint)inputs.Length, inputs, Marshal.SizeOf(typeof(INPUT)));
     }
 
     public static void Run() {
@@ -248,6 +266,8 @@ public class KzSelectionHost {
         using (ProcessModule curModule = curProcess.MainModule) {
             _hookID = SetWindowsHookEx(WH_MOUSE_LL, _proc, GetModuleHandle(curModule.ModuleName), 0);
         }
+
+        int inputSize = Marshal.SizeOf(typeof(INPUT));
 
         Thread stdinThread = new Thread(() => {
             try {
@@ -265,20 +285,20 @@ public class KzSelectionHost {
                         string reqId = cmd.Substring(9);
                         string txt = TryReadUiaSelection();
                         uint seq = GetClipboardSequenceNumber();
-                        Emit("{\"type\":\"uia_result\",\"id\":\"" + EscapeJson(reqId) + "\",\"text\":\"" + EscapeJson(txt) + "\",\"clipSeq\":" + seq + "}");
+                        Emit("{\"type\":\"uia_result\",\"id\":\"" + EscapeJson(reqId) + "\",\"text\":\"" + EscapeJson(txt) + "\",\"clipSeq\":" + seq + ",\"inputSize\":" + inputSize + "}");
                     } else if (cmd.StartsWith("SEND_COPY:")) {
                         string reqId = cmd.Substring(10);
                         uint beforeSeq = GetClipboardSequenceNumber();
-                        SendCtrlC();
+                        uint sentCount = SendCtrlC();
                         uint afterSeq = beforeSeq;
-                        for (int i = 0; i < 12; i++) {
-                            Thread.Sleep(18);
+                        for (int i = 0; i < 16; i++) {
+                            Thread.Sleep(15);
                             afterSeq = GetClipboardSequenceNumber();
                             if (afterSeq != beforeSeq) break;
                         }
                         POINT curPt;
                         GetCursorPos(out curPt);
-                        Emit("{\"type\":\"copy_done\",\"id\":\"" + EscapeJson(reqId) + "\",\"changed\":" + (afterSeq != beforeSeq ? "true" : "false") + ",\"x\":" + curPt.x + ",\"y\":" + curPt.y + "}");
+                        Emit("{\"type\":\"copy_done\",\"id\":\"" + EscapeJson(reqId) + "\",\"sent\":" + sentCount + ",\"changed\":" + (afterSeq != beforeSeq ? "true" : "false") + ",\"x\":" + curPt.x + ",\"y\":" + curPt.y + "}");
                     }
                 }
             } catch {
@@ -288,7 +308,7 @@ public class KzSelectionHost {
         stdinThread.IsBackground = true;
         stdinThread.Start();
 
-        Emit("{\"type\":\"ready\"}");
+        Emit("{\"type\":\"ready\",\"inputSize\":" + inputSize + "}");
         Application.Run();
         if (_hookID != IntPtr.Zero) {
             UnhookWindowsHookEx(_hookID);
