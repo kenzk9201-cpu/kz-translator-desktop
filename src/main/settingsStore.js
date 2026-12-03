@@ -103,6 +103,29 @@ function createStore(userDataDir) {
 
   const settingsPath = path.join(dataDir, 'settings.json');
   const wordbookPath = path.join(dataDir, 'wordbook.json');
+  const gmailQueuePath = path.join(dataDir, 'gmail-queue.json');
+
+  function loadGmailQueueState() {
+    try {
+      if (fs.existsSync(gmailQueuePath)) {
+        const parsed = JSON.parse(fs.readFileSync(gmailQueuePath, 'utf8'));
+        return {
+          queue: Array.isArray(parsed.queue) ? parsed.queue : [],
+          countMap: (parsed.countMap && typeof parsed.countMap === 'object') ? parsed.countMap : {}
+        };
+      }
+    } catch (_) {}
+    return { queue: [], countMap: {} };
+  }
+
+  function saveGmailQueueState(state) {
+    const safe = {
+      queue: Array.isArray(state?.queue) ? state.queue : [],
+      countMap: (state?.countMap && typeof state.countMap === 'object') ? state.countMap : {}
+    };
+    fs.writeFileSync(gmailQueuePath, JSON.stringify(safe, null, 2), 'utf8');
+    return safe;
+  }
 
   function loadSettings() {
     try {
@@ -146,10 +169,13 @@ function createStore(userDataDir) {
     dataDir,
     settingsPath,
     wordbookPath,
+    gmailQueuePath,
     loadSettings,
     saveSettings,
     loadWordbook,
-    saveWordbook
+    saveWordbook,
+    loadGmailQueueState,
+    saveGmailQueueState
   };
 }
 

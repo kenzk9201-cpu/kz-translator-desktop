@@ -73,6 +73,41 @@ let hotkeyError = '';
 // 暫存最近一次偵測到的選取文字與游標位置
 let pendingSelection = { text: '', x: 200, y: 200 };
 
+// Gmail 草稿背景同步佇列（比照 Web 擴充功能：點擊即 0.05 秒瞬間回應，背景排隊順序寫入 GAS 不卡介面）
+let gmailQueueState = { queue: [], countMap: {} };
+let isGmailQueueRunning = false;
+
+async function processGmailSyncQueue() {
+  if (isGmailQueueRunning || gmailQueueState.queue.length === 0) return;
+  isGmailQueueRunning = true;
+  while (gmailQueueState.queue.length > 0) {
+    const job = gmailQueueState.queue[0];
+    try {
+      const res = await syncCardToGmailDraft(job.card, {
+        ...settings,
+        gmailDraftSubject: job.subject,
+        gmailWebAppUrl: job.url
+      });
+      if (res && typeof res.totalCount === 'number') {
+        gmailQueueState.countMap[job.subject] = res.totalCount;
+      }
+      gmailQueueState.queue.shift();
+      store.saveGmailQueueState(gmailQueueState);
+    } catch (err) {
+      job.retries = (job.retries || 0) + 1;
+      if (job.retries <= 1) {
+        // 遇到短暫網路波動自動重試一次
+        await new Promise((r) => setTimeout(r, 2000));
+        continue;
+      }
+      console.warn('Gmail 背景同步失敗，已移出佇列:', err?.message || err);
+      gmailQueueState.queue.shift();
+      store.saveGmailQueueState(gmailQueueState);
+    }
+  }
+  isGmailQueueRunning = false;
+}
+
 // 單一實例鎖定
 const gotLock = isSmokeTest ? true : app.requestSingleInstanceLock();
 if (!gotLock) {
@@ -588,6 +623,7 @@ function setupIpcHandlers() {
 
   ipcMain.handle('kz:sync-gmail', async (_e, card, options = {}) => {
     try {
+      const isDirectTest = Boolean(options.immediate || options.overrideSettings);
       const targetSettings = options.overrideSettings
         ? { ...settings, ...options.overrideSettings }
         : settings;
@@ -597,9 +633,29 @@ function setupIpcHandlers() {
         return { ok: false, error: '請先至設定頁填寫有效的 Google Apps Script Web App URL（結尾為 /exec）' };
       }
 
-      // 實際等待回傳（逾時 60 秒，並於 Electron Chromium 網路層送出以相容企業 Proxy 與 302 轉址）
-      const res = await syncCardToGmailDraft(card, targetSettings);
-      return { ok: true, data: res, subject };
+      // 設定頁點擊「測試寫入 Gmail 草稿」時同步等待實際回應，以便即時檢查權限設定
+      if (isDirectTest) {
+        const res = await syncCardToGmailDraft(card, targetSettings);
+        if (res && typeof res.totalCount === 'number') {
+          gmailQueueState.countMap[subject] = res.totalCount;
+          store.saveGmailQueueState(gmailQueueState);
+        }
+        return { ok: true, data: res, subject, status: 'synced' };
+      }
+
+      // 氣泡視窗點擊「存 Gmail」：比照 Web 擴充功能採樂觀即時回應 (< 0.05s) + 持久化背景佇列寫入
+      const nextCount = (Number(gmailQueueState.countMap[subject]) || 0) + 1;
+      gmailQueueState.countMap[subject] = nextCount;
+      gmailQueueState.queue.push({ card, subject, url, retries: 0, queuedAt: Date.now() });
+      store.saveGmailQueueState(gmailQueueState);
+      processGmailSyncQueue();
+
+      return {
+        ok: true,
+        status: 'queued_instant',
+        subject,
+        data: { totalCount: nextCount }
+      };
     } catch (err) {
       return { ok: false, error: err?.message || String(err) };
     }
@@ -646,7 +702,12 @@ app.whenReady().then(() => {
   store = createStore(app.getPath('userData'));
   settings = store.loadSettings();
   wordbook = store.loadWordbook();
+  gmailQueueState = store.loadGmailQueueState();
   seedWordbookIfEmpty();
+  // 若前次尚有未完成之 Gmail 草稿同步項目，啟動時自動接續完成
+  if (gmailQueueState.queue.length > 0 && !isSmokeTest) {
+    processGmailSyncQueue();
+  }
 
   setupIpcHandlers();
   ensureTtsWindow();

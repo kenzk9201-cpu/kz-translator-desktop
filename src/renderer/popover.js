@@ -173,21 +173,20 @@
     bodyEl.querySelector('.js-gmail')?.addEventListener('click', async (e) => {
       const btn = e.currentTarget;
       btn.disabled = true;
-      btn.textContent = '同步中...';
-      setStatus('正在寫入 Gmail 草稿（Google Apps Script 首次啟動約需 5～25 秒）...');
       try {
         const res = await window.kzDesktop.syncGmail(card);
         if (!res || !res.ok) {
           setStatus(res?.error || 'Gmail 同步失敗', true);
         } else {
-          const countHint = res.data?.totalCount ? `（共 ${res.data.totalCount} 張）` : '';
-          setStatus(`已寫入 Gmail 草稿「${res.subject || '查詢'}」${countHint}`);
+          const countHint = res.data?.totalCount ? `（累計 ${res.data.totalCount} 張）` : '';
+          btn.textContent = '已存入';
+          setStatus(`已瞬間存入 Gmail 草稿「${res.subject || '查詢'}」${countHint}，背景自動同步中`);
+          setTimeout(() => { btn.textContent = '存 Gmail'; }, 1800);
         }
       } catch (err) {
         setStatus(err.message || 'Gmail 同步失敗', true);
       } finally {
         btn.disabled = false;
-        btn.textContent = '存 Gmail';
       }
     });
 

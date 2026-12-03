@@ -150,6 +150,11 @@ async function run() {
     assert.strictEqual(reloaded.hotkey, 'Ctrl+Shift+T');
     // 防呆：zh-CN 自動轉為 zh-TW
     assert.strictEqual(reloaded.userLang, 'zh-TW');
+    // 測試 Gmail 背景佇列持久化讀寫
+    store.saveGmailQueueState({ queue: [{ subject: '查詢', card: { text: 'incredible' } }], countMap: { 查詢: 3 } });
+    const qLoaded = store.loadGmailQueueState();
+    assert.strictEqual(qLoaded.queue.length, 1);
+    assert.strictEqual(qLoaded.countMap['查詢'], 3);
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
