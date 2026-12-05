@@ -1,0 +1,3 @@
+# Ensure Windows batch scripts always check out with CRLF on all platforms (Windows/macOS/Linux)
+*.bat text eol=crlf
+*.sh text eol=lf
