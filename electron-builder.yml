@@ -17,9 +17,10 @@ files:
 
 asar: true
 
-# 將 Windows 全域劃詞 PowerShell 輔助腳本解包至 app.asar.unpacked，確保打包後可由系統直接執行
+# 將 Windows / macOS 全域劃詞輔助腳本解包至 app.asar.unpacked，確保打包後可由系統直接執行
 asarUnpack:
   - src/main/win-selection-watcher.ps1
+  - src/main/mac-selection-watcher.js
 
 win:
   icon: assets/icon.ico
