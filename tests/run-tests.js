@@ -43,6 +43,7 @@ async function run() {
       'src/shared/morphemeEngine.js',
       'src/main/settingsStore.js',
       'src/main/selectionWatcher.js',
+      'src/main/mac-selection-watcher.js',
       'src/main/translatorService.js',
       'src/main/ttsService.js',
       'src/main/main.js',
