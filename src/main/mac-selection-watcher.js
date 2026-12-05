@@ -46,6 +46,14 @@ const IGNORED_OVERLAY_OWNERS = {
   '桌布': true
 };
 
+// 截圖／畫面圈選類應用程式：拖曳手勢通常為框選截圖並寫入圖片剪貼簿，自動拖曳時略過以免干擾
+const SKIP_AUTO_DRAG_OWNERS = {
+  'Smart Screen OCR': true,
+  'screencaptureui': true,
+  'Screenshot': true,
+  '截圖': true
+};
+
 const NON_TEXT_AX_ROLES = {
   AXButton: true,
   AXScrollBar: true,
@@ -316,7 +324,7 @@ $.NSEvent.addGlobalMonitorForEventsMatchingMaskHandler(eventMask, (ev) => {
       downWinBounds = null;
 
       const isMenuBarOrAuth = pt.y <= 28 || hit.owner === 'universalAccessAuthWarn';
-      const isDrag = peakDist >= 6.0 && !movedWindow;
+      const isDrag = peakDist >= 6.0 && !movedWindow && !SKIP_AUTO_DRAG_OWNERS[hit.owner];
       const isMultiClick =
         clickCount >= 2 ||
         (now - lastUpTime <= 450 && Math.abs(pt.x - lastUpX) <= 10 && Math.abs(pt.y - lastUpY) <= 10);

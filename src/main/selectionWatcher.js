@@ -34,6 +34,17 @@ function resolveUnpackedScriptPath(filename) {
   return rawPath;
 }
 
+function hasClipboardImage() {
+  try {
+    const formats = clipboard.availableFormats();
+    if (!formats.some((f) => f.startsWith('image/'))) return false;
+    const img = clipboard.readImage();
+    return Boolean(img && !img.isEmpty());
+  } catch (_) {
+    return false;
+  }
+}
+
 /**
  * 建立剪貼簿完整快照（文字、HTML、RTF、圖片），以便暫借 Ctrl+C 取字後立刻無損還原
  */
@@ -255,9 +266,13 @@ class SelectionWatcher {
           const copyRes = await this._sendHelperRequest('SEND_COPY', 700);
           if (copyRes && copyRes.changed) {
             const copied = (clipboard.readText() || '').trim();
-            if (copied) text = copied;
+            if (copied) {
+              text = copied;
+              restoreClipboard(snap);
+            } else if (!hasClipboardImage()) {
+              restoreClipboard(snap);
+            }
           }
-          restoreClipboard(snap);
         }
       } else if (process.platform === 'darwin') {
         if (!this.child) this.start(this.enabled);
@@ -277,7 +292,13 @@ class SelectionWatcher {
           copyRes = await this._sendHelperRequest('SEND_COPY', 950);
           if (copyRes && copyRes.changed) {
             const copied = (clipboard.readText() || '').trim();
-            if (copied) text = copied;
+            if (copied) {
+              text = copied;
+              restoreClipboard(snap);
+            } else if (!hasClipboardImage()) {
+              // 若剪貼簿變更但內容為圖片（例如 Smart Screen OCR 或系統截圖工具剛存入截圖），絕不覆寫清除
+              restoreClipboard(snap);
+            }
           } else if (copyRes === null && fromHotkey) {
             // 若輔助進程尚未就緒，快捷鍵模式改以 AppleScript 作為備援
             await new Promise((resolve) => {
@@ -287,9 +308,11 @@ class SelectionWatcher {
             const copied = (clipboard.readText() || '').trim();
             if (copied && (fromHotkey || copied !== prevText)) {
               text = copied;
+              restoreClipboard(snap);
+            } else if (!hasClipboardImage()) {
+              restoreClipboard(snap);
             }
           }
-          restoreClipboard(snap);
         }
         appendWatcherLog(`capture fromHotkey=${fromHotkey} axTrusted=${axRes?.trusted} axLen=${axRes?.text?.length || 0} axRole=${axRes?.role || ''} copyChanged=${copyRes?.changed} copyUntrusted=${copyRes?.untrusted} textLen=${text.length}`);
       }
