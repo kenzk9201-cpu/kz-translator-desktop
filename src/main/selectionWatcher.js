@@ -277,8 +277,8 @@ class SelectionWatcher {
       } else if (process.platform === 'darwin') {
         if (!this.child) this.start(this.enabled);
 
-        // 1. 先嘗試 macOS Accessibility API (AXFocusedUIElement -> AXSelectedText)，0 干擾剪貼簿
-        const axRes = await this._sendHelperRequest('READ_AX', 350);
+        // 1. 先嘗試 macOS Accessibility API (AXSelectedText / AXTextMarkerRange / AXStringForRange)，0 干擾剪貼簿且支援停用複製的電子書頁面
+        const axRes = await this._sendHelperRequest('READ_AX', 650);
         if (axRes && axRes.text && axRes.text.trim()) {
           text = axRes.text.trim();
         }
@@ -314,7 +314,7 @@ class SelectionWatcher {
             }
           }
         }
-        appendWatcherLog(`capture fromHotkey=${fromHotkey} axTrusted=${axRes?.trusted} axLen=${axRes?.text?.length || 0} axRole=${axRes?.role || ''} copyChanged=${copyRes?.changed} copyUntrusted=${copyRes?.untrusted} textLen=${text.length}`);
+        appendWatcherLog(`capture fromHotkey=${fromHotkey} axTrusted=${axRes?.trusted} axMethod=${axRes?.method || ''} axLen=${axRes?.text?.length || 0} axRole=${axRes?.role || ''} copyChanged=${copyRes?.changed} copyUntrusted=${copyRes?.untrusted} textLen=${text.length}`);
       }
 
       if (text && text.length <= 2000) {

@@ -191,44 +191,164 @@ function didWindowMoveOrResize(before, after) {
   );
 }
 
+let axEnabledPids = {};
+
+function getAxRole(el) {
+  if (!el) return '';
+  try {
+    const roleRef = Ref();
+    if ($.AXUIElementCopyAttributeValue(el, $('AXRole'), roleRef) === 0 && roleRef[0]) {
+      return String(ObjC.unwrap(ObjC.castRefToObject(roleRef[0])) || '');
+    }
+  } catch (_) {}
+  return '';
+}
+
+function readSelectedTextFromElement(el) {
+  if (!el) return null;
+
+  // 1. 直接讀取 AXSelectedText（適用原生 Cocoa / 部分網頁元素）
+  try {
+    const selRef = Ref();
+    if ($.AXUIElementCopyAttributeValue(el, $('AXSelectedText'), selRef) === 0 && selRef[0]) {
+      const txt = String(ObjC.unwrap(ObjC.castRefToObject(selRef[0])) || '').trim();
+      if (txt) return { text: txt, method: 'AXSelectedText' };
+    }
+  } catch (_) {}
+
+  // 2. 透過 AXSelectedTextMarkerRange -> AXStringForTextMarkerRange（Chrome / Edge / Safari / Google 圖書 AXWebArea 標準讀字）
+  try {
+    const markerRef = Ref();
+    if ($.AXUIElementCopyAttributeValue(el, $('AXSelectedTextMarkerRange'), markerRef) === 0 && markerRef[0]) {
+      const strRef = Ref();
+      if ($.AXUIElementCopyParameterizedAttributeValue(el, $('AXStringForTextMarkerRange'), markerRef[0], strRef) === 0 && strRef[0]) {
+        const txt = String(ObjC.unwrap(ObjC.castRefToObject(strRef[0])) || '').trim();
+        if (txt) return { text: txt, method: 'AXTextMarkerRange' };
+      }
+    }
+  } catch (_) {}
+
+  // 3. 透過 AXSelectedTextRange -> AXStringForRange（適用文字編輯器與原生欄位）
+  try {
+    const rangeRef = Ref();
+    if ($.AXUIElementCopyAttributeValue(el, $('AXSelectedTextRange'), rangeRef) === 0 && rangeRef[0]) {
+      const strRef = Ref();
+      if ($.AXUIElementCopyParameterizedAttributeValue(el, $('AXStringForRange'), rangeRef[0], strRef) === 0 && strRef[0]) {
+        const txt = String(ObjC.unwrap(ObjC.castRefToObject(strRef[0])) || '').trim();
+        if (txt) return { text: txt, method: 'AXStringForRange' };
+      }
+    }
+  } catch (_) {}
+
+  return null;
+}
+
+function readSelectedTextWalkingUp(startEl, maxDepth) {
+  let cur = startEl;
+  for (let depth = 0; depth <= maxDepth && cur; depth++) {
+    const found = readSelectedTextFromElement(cur);
+    if (found && found.text) return found;
+    try {
+      const parentRef = Ref();
+      if ($.AXUIElementCopyAttributeValue(cur, $('AXParent'), parentRef) === 0 && parentRef[0]) {
+        cur = parentRef[0];
+      } else {
+        break;
+      }
+    } catch (_) {
+      break;
+    }
+  }
+  return null;
+}
+
 function tryReadAxSelection() {
   const trusted = Boolean($.AXIsProcessTrusted());
   if (!trusted) {
-    return { text: '', role: '', hasZeroSelection: false, trusted: false };
+    return { text: '', role: '', method: '', hasZeroSelection: false, trusted: false };
   }
   try {
-    const sys = $.AXUIElementCreateSystemWide();
-    const focusedRef = Ref();
-    const err1 = $.AXUIElementCopyAttributeValue(sys, $('AXFocusedUIElement'), focusedRef);
-    if (err1 !== 0 || !focusedRef[0]) {
-      return { text: '', role: '', hasZeroSelection: false, trusted: true };
-    }
-    const focused = focusedRef[0];
+    const frontPid = getFrontmostPid();
+    const appEl = frontPid ? $.AXUIElementCreateApplication(frontPid) : null;
 
-    let role = '';
-    try {
-      const roleRef = Ref();
-      if ($.AXUIElementCopyAttributeValue(focused, $('AXRole'), roleRef) === 0 && roleRef[0]) {
-        role = String(ObjC.unwrap(ObjC.castRefToObject(roleRef[0])) || '');
-      }
-    } catch (_) {}
-
-    let text = '';
-    try {
-      const selRef = Ref();
-      if ($.AXUIElementCopyAttributeValue(focused, $('AXSelectedText'), selRef) === 0 && selRef[0]) {
-        text = String(ObjC.unwrap(ObjC.castRefToObject(selRef[0])) || '').trim();
-      }
-    } catch (_) {}
-
-    if (text) {
-      return { text, role, hasZeroSelection: false, trusted: true };
+    // Chromium 瀏覽器（Edge / Chrome / Electron）需先啟用 AXManualAccessibility 才會建立 AXWebArea 無障礙樹
+    let justEnabled = false;
+    if (appEl && !axEnabledPids[frontPid]) {
+      try {
+        $.AXUIElementSetAttributeValue(appEl, $('AXManualAccessibility'), $.kCFBooleanTrue);
+      } catch (_) {}
+      axEnabledPids[frontPid] = true;
+      justEnabled = true;
     }
 
-    const hasZeroSelection = Boolean(NON_TEXT_AX_ROLES[role]);
-    return { text: '', role, hasZeroSelection, trusted: true };
+    const pt = getCursorTopLeft();
+
+    const attempt = () => {
+      let focused = null;
+      if (appEl) {
+        try {
+          const fRef = Ref();
+          if ($.AXUIElementCopyAttributeValue(appEl, $('AXFocusedUIElement'), fRef) === 0 && fRef[0]) {
+            focused = fRef[0];
+          }
+        } catch (_) {}
+      }
+      if (!focused) {
+        try {
+          const sys = $.AXUIElementCreateSystemWide();
+          const fRef = Ref();
+          if ($.AXUIElementCopyAttributeValue(sys, $('AXFocusedUIElement'), fRef) === 0 && fRef[0]) {
+            focused = fRef[0];
+          }
+        } catch (_) {}
+      }
+
+      const role = getAxRole(focused);
+      if (focused) {
+        const hit = readSelectedTextWalkingUp(focused, 5);
+        if (hit && hit.text) {
+          return { text: hit.text, role, method: hit.method, hasZeroSelection: false, trusted: true };
+        }
+      }
+
+      // 若焦點元素未回傳選取文字（例如 Google 圖書的巢狀 iframe），改直接查詢游標座標底下的無障礙元素並向上找 AXWebArea
+      if (appEl) {
+        try {
+          const posRef = Ref();
+          if ($.AXUIElementCopyElementAtPosition(appEl, pt.x, pt.y, posRef) === 0 && posRef[0]) {
+            const posRole = getAxRole(posRef[0]);
+            const hit = readSelectedTextWalkingUp(posRef[0], 6);
+            if (hit && hit.text) {
+              return { text: hit.text, role: posRole || role, method: hit.method + '@pos', hasZeroSelection: false, trusted: true };
+            }
+          }
+        } catch (_) {}
+      }
+
+      const hasZeroSelection = Boolean(NON_TEXT_AX_ROLES[role]);
+      return { text: '', role, method: '', hasZeroSelection, trusted: true, hadFocus: Boolean(focused) };
+    };
+
+    let res = attempt();
+    if (!res.text && appEl && (justEnabled || !res.hadFocus)) {
+      if (!res.hadFocus) {
+        try {
+          $.AXUIElementSetAttributeValue(appEl, $('AXEnhancedUserInterface'), $.kCFBooleanTrue);
+        } catch (_) {}
+      }
+      $.NSThread.sleepForTimeInterval(0.05);
+      res = attempt();
+    }
+
+    return {
+      text: res.text || '',
+      role: res.role || '',
+      method: res.method || '',
+      hasZeroSelection: Boolean(res.hasZeroSelection),
+      trusted: true
+    };
   } catch (_) {
-    return { text: '', role: '', hasZeroSelection: false, trusted: true };
+    return { text: '', role: '', method: '', hasZeroSelection: false, trusted: true };
   }
 }
 
@@ -387,6 +507,7 @@ function handleCommand(line) {
       id,
       text: res.text,
       role: res.role,
+      method: res.method || '',
       hasZeroSelection: res.hasZeroSelection,
       trusted: res.trusted
     });
