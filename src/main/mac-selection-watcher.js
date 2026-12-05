@@ -16,6 +16,15 @@ ObjC.import('ApplicationServices');
 ObjC.import('CoreGraphics');
 ObjC.import('Foundation');
 
+// 重新以 Objective-C `id` / `id*` 綁定 AXUIElement 系列函式：
+// 避免 JXA 預設 BridgeSupport 將 CFTypeRef* 回傳為 void* Ref，導致傳入下一層 AXUIElementCopyAttributeValue 時拋出 "Ref has incompatible type"
+ObjC.bindFunction('AXUIElementCreateApplication', ['id', ['int']]);
+ObjC.bindFunction('AXUIElementCreateSystemWide', ['id', []]);
+ObjC.bindFunction('AXUIElementCopyAttributeValue', ['int', ['id', 'id', 'id*']]);
+ObjC.bindFunction('AXUIElementCopyParameterizedAttributeValue', ['int', ['id', 'id', 'id', 'id*']]);
+ObjC.bindFunction('AXUIElementSetAttributeValue', ['int', ['id', 'id', 'id']]);
+ObjC.bindFunction('AXUIElementCopyElementAtPosition', ['int', ['id', 'float', 'float', 'id*']]);
+
 const MASK_LEFT_DOWN = Number($.NSEventMaskLeftMouseDown);
 const MASK_LEFT_UP = Number($.NSEventMaskLeftMouseUp);
 const MASK_LEFT_DRAGGED = Number($.NSEventMaskLeftMouseDragged);
@@ -193,12 +202,27 @@ function didWindowMoveOrResize(before, after) {
 
 let axEnabledPids = {};
 
+function axUnwrapString(val) {
+  if (!val) return '';
+  try {
+    const s = ObjC.unwrap(val);
+    return typeof s === 'string' ? s.trim() : '';
+  } catch (_) {
+    try {
+      const s = ObjC.unwrap(ObjC.castRefToObject(val));
+      return typeof s === 'string' ? s.trim() : '';
+    } catch (__) {
+      return '';
+    }
+  }
+}
+
 function getAxRole(el) {
   if (!el) return '';
   try {
     const roleRef = Ref();
     if ($.AXUIElementCopyAttributeValue(el, $('AXRole'), roleRef) === 0 && roleRef[0]) {
-      return String(ObjC.unwrap(ObjC.castRefToObject(roleRef[0])) || '');
+      return axUnwrapString(roleRef[0]);
     }
   } catch (_) {}
   return '';
@@ -211,7 +235,7 @@ function readSelectedTextFromElement(el) {
   try {
     const selRef = Ref();
     if ($.AXUIElementCopyAttributeValue(el, $('AXSelectedText'), selRef) === 0 && selRef[0]) {
-      const txt = String(ObjC.unwrap(ObjC.castRefToObject(selRef[0])) || '').trim();
+      const txt = axUnwrapString(selRef[0]);
       if (txt) return { text: txt, method: 'AXSelectedText' };
     }
   } catch (_) {}
@@ -222,7 +246,7 @@ function readSelectedTextFromElement(el) {
     if ($.AXUIElementCopyAttributeValue(el, $('AXSelectedTextMarkerRange'), markerRef) === 0 && markerRef[0]) {
       const strRef = Ref();
       if ($.AXUIElementCopyParameterizedAttributeValue(el, $('AXStringForTextMarkerRange'), markerRef[0], strRef) === 0 && strRef[0]) {
-        const txt = String(ObjC.unwrap(ObjC.castRefToObject(strRef[0])) || '').trim();
+        const txt = axUnwrapString(strRef[0]);
         if (txt) return { text: txt, method: 'AXTextMarkerRange' };
       }
     }
@@ -234,7 +258,7 @@ function readSelectedTextFromElement(el) {
     if ($.AXUIElementCopyAttributeValue(el, $('AXSelectedTextRange'), rangeRef) === 0 && rangeRef[0]) {
       const strRef = Ref();
       if ($.AXUIElementCopyParameterizedAttributeValue(el, $('AXStringForRange'), rangeRef[0], strRef) === 0 && strRef[0]) {
-        const txt = String(ObjC.unwrap(ObjC.castRefToObject(strRef[0])) || '').trim();
+        const txt = axUnwrapString(strRef[0]);
         if (txt) return { text: txt, method: 'AXStringForRange' };
       }
     }
@@ -262,6 +286,20 @@ function readSelectedTextWalkingUp(startEl, maxDepth) {
   return null;
 }
 
+function ensureAxEnabledForPid(pid) {
+  if (!pid || axEnabledPids[pid]) return false;
+  if (!$.AXIsProcessTrusted()) return false;
+  try {
+    const appEl = $.AXUIElementCreateApplication(pid);
+    if (appEl) {
+      $.AXUIElementSetAttributeValue(appEl, $('AXManualAccessibility'), $(true));
+      axEnabledPids[pid] = true;
+      return true;
+    }
+  } catch (_) {}
+  return false;
+}
+
 function tryReadAxSelection() {
   const trusted = Boolean($.AXIsProcessTrusted());
   if (!trusted) {
@@ -272,14 +310,7 @@ function tryReadAxSelection() {
     const appEl = frontPid ? $.AXUIElementCreateApplication(frontPid) : null;
 
     // Chromium 瀏覽器（Edge / Chrome / Electron）需先啟用 AXManualAccessibility 才會建立 AXWebArea 無障礙樹
-    let justEnabled = false;
-    if (appEl && !axEnabledPids[frontPid]) {
-      try {
-        $.AXUIElementSetAttributeValue(appEl, $('AXManualAccessibility'), $.kCFBooleanTrue);
-      } catch (_) {}
-      axEnabledPids[frontPid] = true;
-      justEnabled = true;
-    }
+    const justEnabled = ensureAxEnabledForPid(frontPid);
 
     const pt = getCursorTopLeft();
 
@@ -333,7 +364,7 @@ function tryReadAxSelection() {
     if (!res.text && appEl && (justEnabled || !res.hadFocus)) {
       if (!res.hadFocus) {
         try {
-          $.AXUIElementSetAttributeValue(appEl, $('AXEnhancedUserInterface'), $.kCFBooleanTrue);
+          $.AXUIElementSetAttributeValue(appEl, $('AXEnhancedUserInterface'), $(true));
         } catch (_) {}
       }
       $.NSThread.sleepForTimeInterval(0.05);
@@ -347,8 +378,8 @@ function tryReadAxSelection() {
       hasZeroSelection: Boolean(res.hasZeroSelection),
       trusted: true
     };
-  } catch (_) {
-    return { text: '', role: '', method: '', hasZeroSelection: false, trusted: true };
+  } catch (err) {
+    return { text: '', role: '', method: 'err:' + String(err), hasZeroSelection: false, trusted: true };
   }
 }
 
@@ -407,6 +438,7 @@ $.NSEvent.addGlobalMonitorForEventsMatchingMaskHandler(eventMask, (ev) => {
       downY = pt.y;
       maxDragDist = 0;
       downWinBounds = getFrontWindowBounds();
+      ensureAxEnabledForPid(getFrontmostPid());
       return;
     }
 
