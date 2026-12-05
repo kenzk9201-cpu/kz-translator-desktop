@@ -1,7 +1,7 @@
 /**
  * selectionWatcher.js - 跨平台全域選取文字監聽與安全無損取字服務
  * Windows：啟動常駐低耗能 PowerShell Win32 Mouse Hook + UI Automation + 安全 Ctrl+C 剪貼簿還原
- * macOS  ：支援全域快捷鍵觸發 AppleScript Cmd+C 與剪貼簿無損還原
+ * macOS  ：啟動常駐原生 JXA Cocoa NSEvent 全域滑鼠監聽 + Accessibility AXSelectedText + CGEvent Cmd+C 無損還原
  */
 
 'use strict';
@@ -9,10 +9,24 @@
 const { spawn, execFile } = require('child_process');
 const path = require('path');
 const fs = require('fs');
-const { clipboard, screen } = require('electron');
+const { app, clipboard, screen } = require('electron');
 
-function resolveUnpackedPs1Path() {
-  const rawPath = path.join(__dirname, 'win-selection-watcher.ps1');
+function appendWatcherLog(line) {
+  try {
+    const dir = app && typeof app.getPath === 'function' ? app.getPath('userData') : '';
+    if (!dir) return;
+    const logPath = path.join(dir, 'watcher-status.log');
+    const entry = `${new Date().toISOString()} ${line}\n`;
+    if (fs.existsSync(logPath) && fs.statSync(logPath).size > 32768) {
+      fs.writeFileSync(logPath, entry, 'utf8');
+    } else {
+      fs.appendFileSync(logPath, entry, 'utf8');
+    }
+  } catch (_) {}
+}
+
+function resolveUnpackedScriptPath(filename) {
+  const rawPath = path.join(__dirname, filename);
   if (rawPath.includes('app.asar')) {
     const unpacked = rawPath.replace('app.asar', 'app.asar.unpacked');
     if (fs.existsSync(unpacked)) return unpacked;
@@ -74,20 +88,31 @@ class SelectionWatcher {
 
   start(autoWatchEnabled = true) {
     this.enabled = Boolean(autoWatchEnabled);
-    if (process.platform !== 'win32') return;
+    if (process.platform !== 'win32' && process.platform !== 'darwin') return;
     if (this.child) {
       this.setAutoWatch(this.enabled);
       return;
     }
 
-    const scriptPath = resolveUnpackedPs1Path();
-    if (!fs.existsSync(scriptPath)) return;
+    if (process.platform === 'win32') {
+      const scriptPath = resolveUnpackedScriptPath('win-selection-watcher.ps1');
+      if (!fs.existsSync(scriptPath)) return;
 
-    this.child = spawn(
-      'powershell.exe',
-      ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', scriptPath],
-      { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true }
-    );
+      this.child = spawn(
+        'powershell.exe',
+        ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', scriptPath],
+        { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true }
+      );
+    } else if (process.platform === 'darwin') {
+      const scriptPath = resolveUnpackedScriptPath('mac-selection-watcher.js');
+      if (!fs.existsSync(scriptPath)) return;
+
+      this.child = spawn(
+        '/usr/bin/osascript',
+        ['-l', 'JavaScript', scriptPath],
+        { stdio: ['pipe', 'pipe', 'pipe'] }
+      );
+    }
 
     this.child.stdout.setEncoding('utf8');
     this.child.stdout.on('data', (chunk) => {
@@ -121,14 +146,14 @@ class SelectionWatcher {
 
   stop() {
     if (this.child) {
+      const proc = this.child;
       try {
-        this.child.stdin.write('EXIT\n');
+        proc.stdin.write('EXIT\n');
+        proc.stdin.end();
       } catch (_) {}
       setTimeout(() => {
-        if (this.child) {
-          try { this.child.kill(); } catch (_) {}
-          this.child = null;
-        }
+        try { proc.kill(); } catch (_) {}
+        if (this.child === proc) this.child = null;
       }, 250);
     }
   }
@@ -170,11 +195,12 @@ class SelectionWatcher {
 
     if (msg.type === 'ready') {
       this.ready = true;
+      appendWatcherLog(`ready platform=${msg.platform || process.platform} trusted=${msg.trusted}`);
       this.setAutoWatch(this.enabled);
       return;
     }
 
-    if (msg.type === 'uia_result' || msg.type === 'copy_done') {
+    if (msg.type === 'uia_result' || msg.type === 'copy_done' || msg.type === 'resp') {
       const pending = this.pendingReqs.get(String(msg.id));
       if (pending) {
         this.pendingReqs.delete(String(msg.id));
@@ -192,12 +218,14 @@ class SelectionWatcher {
     if (msg.type === 'selection_gesture') {
       if (!this.enabled) return;
       if (this.handlers.isOwnPid && this.handlers.isOwnPid(msg.pid)) return;
+      appendWatcherLog(`gesture kind=${msg.kind} owner=${msg.owner || ''} pid=${msg.pid}`);
       // 使用 Electron DPI 獨立座標（screen.getCursorScreenPoint）確保多螢幕與縮放精準定位
-      // 略等 55ms 讓 Chrome / Word / PDF / LINE 等視窗完成滑鼠反白選取提交後再取字
+      // 略等 55~80ms 讓 Chrome / Edge / Word / PDF / LINE 及觸控板三指拖移完成反白選取提交後再取字
       const dipPt = screen.getCursorScreenPoint();
+      const settleMs = process.platform === 'darwin' ? 80 : 55;
       setTimeout(() => {
         this.captureSelectedTextAt(dipPt.x, dipPt.y, false);
-      }, 55);
+      }, settleMs);
     }
   }
 
@@ -232,17 +260,38 @@ class SelectionWatcher {
           restoreClipboard(snap);
         }
       } else if (process.platform === 'darwin') {
-        const snap = snapshotClipboard();
-        const prevText = snap.text || '';
-        await new Promise((resolve) => {
-          execFile('osascript', ['-e', 'tell application "System Events" to keystroke "c" using command down'], { timeout: 1000 }, () => resolve());
-        });
-        await new Promise((r) => setTimeout(r, 140));
-        const copied = (clipboard.readText() || '').trim();
-        if (copied && (fromHotkey || copied !== prevText)) {
-          text = copied;
+        if (!this.child) this.start(this.enabled);
+
+        // 1. 先嘗試 macOS Accessibility API (AXFocusedUIElement -> AXSelectedText)，0 干擾剪貼簿
+        const axRes = await this._sendHelperRequest('READ_AX', 350);
+        if (axRes && axRes.text && axRes.text.trim()) {
+          text = axRes.text.trim();
         }
-        restoreClipboard(snap);
+
+        // 2. 若目標軟體未暴露 AXSelectedText（如 Chrome / PDF / LINE / Word / Electron），
+        //    透過 CoreGraphics CGEventPost 發送 Cmd+C 並以 NSPasteboard.changeCount 驗證後無損還原剪貼簿
+        let copyRes = null;
+        if (!text && !(axRes && axRes.hasZeroSelection && !fromHotkey)) {
+          const snap = snapshotClipboard();
+          const prevText = snap.text || '';
+          copyRes = await this._sendHelperRequest('SEND_COPY', 950);
+          if (copyRes && copyRes.changed) {
+            const copied = (clipboard.readText() || '').trim();
+            if (copied) text = copied;
+          } else if (copyRes === null && fromHotkey) {
+            // 若輔助進程尚未就緒，快捷鍵模式改以 AppleScript 作為備援
+            await new Promise((resolve) => {
+              execFile('osascript', ['-e', 'tell application "System Events" to keystroke "c" using command down'], { timeout: 1000 }, () => resolve());
+            });
+            await new Promise((r) => setTimeout(r, 140));
+            const copied = (clipboard.readText() || '').trim();
+            if (copied && (fromHotkey || copied !== prevText)) {
+              text = copied;
+            }
+          }
+          restoreClipboard(snap);
+        }
+        appendWatcherLog(`capture fromHotkey=${fromHotkey} axTrusted=${axRes?.trusted} axLen=${axRes?.text?.length || 0} axRole=${axRes?.role || ''} copyChanged=${copyRes?.changed} copyUntrusted=${copyRes?.untrusted} textLen=${text.length}`);
       }
 
       if (text && text.length <= 2000) {

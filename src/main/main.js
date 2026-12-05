@@ -22,7 +22,9 @@ const {
   ipcMain,
   clipboard,
   dialog,
-  nativeImage
+  nativeImage,
+  shell,
+  systemPreferences
 } = require('electron');
 
 const {
@@ -189,6 +191,8 @@ function ensureTriggerWindow() {
     skipTaskbar: true,
     alwaysOnTop: true,
     hasShadow: false,
+    acceptFirstMouse: true,
+    ...(process.platform === 'darwin' ? { type: 'panel' } : {}),
     webPreferences: {
       preload: PRELOAD_PATH,
       contextIsolation: true,
@@ -196,6 +200,9 @@ function ensureTriggerWindow() {
     }
   });
   triggerWindow.setAlwaysOnTop(true, 'screen-saver');
+  if (process.platform === 'darwin') {
+    triggerWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  }
   triggerWindow.loadFile(path.join(RENDERER_DIR, 'trigger.html'));
   triggerWindow.on('closed', () => { triggerWindow = null; });
   return triggerWindow;
@@ -223,6 +230,9 @@ function ensurePopoverWindow() {
     }
   });
   popoverWindow.setAlwaysOnTop(true, 'floating');
+  if (process.platform === 'darwin') {
+    popoverWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  }
   popoverWindow.loadFile(path.join(RENDERER_DIR, 'popover.html'));
   popoverWindow.on('blur', () => {
     if (!isPopoverPinned && popoverWindow && !popoverWindow.isDestroyed() && popoverWindow.isVisible()) {
@@ -414,7 +424,7 @@ function applyWatcherState() {
   if (watcher) {
     if (shouldAutoWatch) {
       watcher.start(true);
-    } else if (process.platform === 'win32') {
+    } else if (process.platform === 'win32' || process.platform === 'darwin') {
       // 保持輕量輔助進程以便快捷鍵模式也能安全取字，但關閉滑鼠自動監聽
       watcher.start(false);
     }
@@ -440,9 +450,28 @@ function updateTrayMenu() {
     ? '目前模式：自動滑鼠選字＋快捷鍵'
     : `目前模式：僅快捷鍵 (${settings.hotkey || 'Alt+Q'})`;
 
+  const macPermItems = process.platform === 'darwin'
+    ? (() => {
+        const trusted = systemPreferences.isTrustedAccessibilityClient(false);
+        return [
+          trusted
+            ? { label: '✅ 輔助使用權限：已啟用', enabled: false }
+            : {
+                label: '⚠️ 輔助使用權限：尚未生效（點擊開啟設定）',
+                click: () => {
+                  systemPreferences.isTrustedAccessibilityClient(true);
+                  shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility');
+                }
+              },
+          { type: 'separator' }
+        ];
+      })()
+    : [];
+
   const menu = Menu.buildFromTemplate([
     { label: '開啟 KZ翻譯 主視窗／單字本', click: () => openSettingsWindow() },
     { type: 'separator' },
+    ...macPermItems,
     { label: modeLabel, enabled: false },
     {
       label: '模式 1：滑鼠拖曳／雙擊選字自動顯示 [譯][讀]',
@@ -726,6 +755,13 @@ app.whenReady().then(() => {
     },
     onSelection: (info) => showTriggerNearCursor(info),
     onClickOutside: () => {
+      const pt = screen.getCursorScreenPoint();
+      const insideOwnWin = [triggerWindow, popoverWindow, settingsWindow].some((win) => {
+        if (!win || win.isDestroyed() || !win.isVisible()) return false;
+        const b = win.getBounds();
+        return pt.x >= b.x && pt.x <= b.x + b.width && pt.y >= b.y && pt.y <= b.y + b.height;
+      });
+      if (insideOwnWin) return;
       hideTriggerWindow();
       if (!isPopoverPinned && popoverWindow && !popoverWindow.isDestroyed() && popoverWindow.isVisible()) {
         popoverWindow.hide();
@@ -740,6 +776,15 @@ app.whenReady().then(() => {
   tray.on('double-click', () => openSettingsWindow());
   updateTrayMenu();
 
+  if (process.platform === 'darwin' && !isSmokeTest && !systemPreferences.isTrustedAccessibilityClient(false)) {
+    const permTimer = setInterval(() => {
+      if (systemPreferences.isTrustedAccessibilityClient(false)) {
+        clearInterval(permTimer);
+        updateTrayMenu();
+      }
+    }, 3000);
+  }
+
   if (isSmokeTest) {
     console.log('KZ_DESKTOP_SMOKE_OK');
     setTimeout(() => {
@@ -750,6 +795,16 @@ app.whenReady().then(() => {
   }
 
   if (!isSilentStart) {
+    openSettingsWindow();
+  }
+});
+
+app.on('before-quit', () => {
+  isQuitting = true;
+});
+
+app.on('activate', () => {
+  if (!isSmokeTest) {
     openSettingsWindow();
   }
 });
