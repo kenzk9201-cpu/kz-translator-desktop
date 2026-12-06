@@ -9,7 +9,6 @@
       --bg-btn-hover: #303846;
       --border-pill: #3A4250;
       --ink-light: #FFFFFF;
-      --accent-read: #069EDF;
       --font-sans: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif;
     }
     * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
@@ -26,15 +25,20 @@
     .pill {
       display: inline-flex;
       align-items: center;
-      gap: 3px;
-      padding: 4px;
+      gap: 4px;
+      padding: 4px 5px;
       background-color: var(--bg-pill);
       border: 1px solid var(--border-pill);
       border-radius: 8px;
       box-shadow: 0 6px 18px rgba(0, 0, 0, 0.28);
     }
+    .read-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
     .pill-btn {
-      border: none;
+      border: 1px solid transparent;
       border-radius: 5px;
       width: 38px;
       height: 28px;
@@ -46,17 +50,43 @@
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      transition: background-color 120ms ease;
+      transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
     }
     .pill-btn:hover {
       background-color: var(--bg-btn-hover);
     }
-    .pill-btn--read {
+    /* 澳洲英語：綠色 */
+    .pill-btn--read-green {
+      background-color: rgba(34, 197, 94, 0.24);
+      border-color: rgba(74, 222, 128, 0.65);
+      color: #86EFAC;
+    }
+    .pill-btn--read-green:hover {
+      background-color: #22C55E;
+      border-color: #4ADE80;
+      color: #052E16;
+    }
+    /* 英國英語：淺紅色 */
+    .pill-btn--read-light-red {
+      background-color: rgba(248, 113, 113, 0.24);
+      border-color: rgba(252, 165, 165, 0.68);
+      color: #FCA5A5;
+    }
+    .pill-btn--read-light-red:hover {
+      background-color: #F87171;
+      border-color: #FCA5A5;
+      color: #FFFFFF;
+    }
+    /* 美國英語與非英語：淺藍色 */
+    .pill-btn--read-light-blue {
+      background-color: rgba(56, 189, 248, 0.24);
+      border-color: rgba(125, 211, 252, 0.68);
       color: #7DD3FC;
     }
-    .pill-btn--read:hover {
-      background-color: var(--accent-read);
-      color: var(--ink-light);
+    .pill-btn--read-light-blue:hover {
+      background-color: #38BDF8;
+      border-color: #7DD3FC;
+      color: #082F49;
     }
     .divider {
       width: 1px;
@@ -69,14 +99,48 @@
   <div class="pill" role="toolbar" aria-label="KZ翻譯 選取快捷操作">
     <button type="button" class="pill-btn" id="btnTranslate" title="翻譯選取文字（英文單字顯示三色字首字根字尾）">譯</button>
     <span class="divider" aria-hidden="true"></span>
-    <button type="button" class="pill-btn pill-btn--read" id="btnSpeak" title="使用 Google 地端自然語音直接朗讀">讀</button>
+    <span class="read-group" id="readButtonsWrap">
+      <button type="button" class="pill-btn pill-btn--read-light-blue" data-lang="" title="朗讀選取文字">讀</button>
+    </span>
   </div>
   <script>
+    const readWrap = document.getElementById('readButtonsWrap');
+
+    function renderReadButtons(buttons) {
+      const list = Array.isArray(buttons) && buttons.length > 0
+        ? buttons
+        : [{ lang: '', colorKey: 'light-blue', label: '讀', title: '朗讀選取文字' }];
+      readWrap.innerHTML = '';
+      for (const item of list) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        const colorKey = item.colorKey === 'green' || item.colorKey === 'light-red'
+          ? item.colorKey
+          : 'light-blue';
+        btn.className = `pill-btn pill-btn--read-${colorKey}`;
+        btn.textContent = item.label || '讀';
+        btn.title = item.title || '朗讀選取文字';
+        btn.dataset.lang = item.lang || '';
+        btn.addEventListener('click', () => {
+          window.kzDesktop.triggerSpeak(btn.dataset.lang || '');
+        });
+        readWrap.appendChild(btn);
+      }
+    }
+
     document.getElementById('btnTranslate').addEventListener('click', () => {
       window.kzDesktop.triggerTranslate();
     });
-    document.getElementById('btnSpeak').addEventListener('click', () => {
-      window.kzDesktop.triggerSpeak();
+
+    // 初始預設按鈕事件
+    renderReadButtons([]);
+
+    window.kzDesktop.onTriggerPayload((payload) => {
+      if (payload && Array.isArray(payload.readButtons)) {
+        renderReadButtons(payload.readButtons);
+      } else {
+        renderReadButtons([]);
+      }
     });
   </script>
 </body>

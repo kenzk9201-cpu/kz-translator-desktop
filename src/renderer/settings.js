@@ -57,7 +57,14 @@
     topbarYtBtn: document.getElementById('topbarYtBtn'),
     ytUrlInput: document.getElementById('ytUrlInput'),
     openYtPlayerBtn: document.getElementById('openYtPlayerBtn'),
+    openYtHomeBtn: document.getElementById('openYtHomeBtn'),
+    cfgShowFloatBall: document.getElementById('cfgShowFloatBall'),
+    cfgPageDisplayStyle: document.getElementById('cfgPageDisplayStyle'),
+    cfgAutoTranslateDomains: document.getElementById('cfgAutoTranslateDomains'),
+    saveWebConfigBtn: document.getElementById('saveWebConfigBtn'),
     cfgEnableYoutubeSubtitles: document.getElementById('cfgEnableYoutubeSubtitles'),
+    multiEnglishAccentsWrap: document.getElementById('multiEnglishAccentsWrap'),
+    nonEnglishAccentHint: document.getElementById('nonEnglishAccentHint'),
     toast: document.getElementById('toast')
   };
 
@@ -228,13 +235,33 @@
     if (el.cfgEnableYoutubeSubtitles) {
       el.cfgEnableYoutubeSubtitles.checked = s.enableYoutubeSubtitles !== false;
     }
+    if (el.cfgShowFloatBall) {
+      el.cfgShowFloatBall.checked = s.showFloatBall !== false;
+    }
+    if (el.cfgPageDisplayStyle) {
+      el.cfgPageDisplayStyle.value = s.pageDisplayStyle || 'normal';
+    }
+    if (el.cfgAutoTranslateDomains) {
+      el.cfgAutoTranslateDomains.value = s.autoTranslateDomains || '';
+    }
 
     document.querySelectorAll('.accent-chk').forEach((chk) => {
       chk.checked = (s.multiEnglishAccents || ['en-US']).includes(chk.value);
     });
+    updateEnglishAccentVisibility();
     el.geminiCustomWrap.classList.toggle('is-hidden', el.cfgGeminiModel.value !== '__custom__');
     el.openaiCustomWrap.classList.toggle('is-hidden', el.cfgOpenaiModel.value !== '__custom__');
     updateStatusPill();
+  }
+
+  function updateEnglishAccentVisibility() {
+    const isEn = String(el.cfgLearningLang?.value || 'en-US').toLowerCase().startsWith('en');
+    if (el.multiEnglishAccentsWrap) {
+      el.multiEnglishAccentsWrap.classList.toggle('is-hidden', !isEn);
+    }
+    if (el.nonEnglishAccentHint) {
+      el.nonEnglishAccentHint.classList.toggle('is-hidden', isEn);
+    }
   }
 
   function collectSettingsFromForm() {
@@ -261,7 +288,10 @@
       multiEnglishAccents: checkedAccents.length > 0 ? checkedAccents : ['en-US'],
       gmailDraftSubject: el.cfgGmailSubject.value.trim() || '查詢',
       gmailWebAppUrl: el.cfgGmailUrl.value.trim(),
-      enableYoutubeSubtitles: el.cfgEnableYoutubeSubtitles ? el.cfgEnableYoutubeSubtitles.checked : true
+      enableYoutubeSubtitles: el.cfgEnableYoutubeSubtitles ? el.cfgEnableYoutubeSubtitles.checked : true,
+      showFloatBall: el.cfgShowFloatBall ? el.cfgShowFloatBall.checked : true,
+      pageDisplayStyle: el.cfgPageDisplayStyle ? el.cfgPageDisplayStyle.value : 'normal',
+      autoTranslateDomains: el.cfgAutoTranslateDomains ? el.cfgAutoTranslateDomains.value.trim() : ''
     };
   }
 
@@ -405,12 +435,23 @@
     });
     el.saveTriggerBtn.addEventListener('click', saveCurrentForm);
     el.saveAllConfigBtn.addEventListener('click', saveCurrentForm);
+    if (el.saveWebConfigBtn) {
+      el.saveWebConfigBtn.addEventListener('click', saveCurrentForm);
+    }
+    if (el.cfgLearningLang) {
+      el.cfgLearningLang.addEventListener('change', updateEnglishAccentVisibility);
+    }
     if (el.topbarYtBtn) {
       el.topbarYtBtn.addEventListener('click', () => window.kzDesktop.openYoutubePlayer(''));
     }
     if (el.openYtPlayerBtn) {
       el.openYtPlayerBtn.addEventListener('click', () => {
         window.kzDesktop.openYoutubePlayer(el.ytUrlInput?.value || '');
+      });
+    }
+    if (el.openYtHomeBtn) {
+      el.openYtHomeBtn.addEventListener('click', () => {
+        window.kzDesktop.openYoutubePlayer('https://www.youtube.com/');
       });
     }
     if (el.ytUrlInput) {
@@ -422,6 +463,12 @@
     }
     if (el.cfgEnableYoutubeSubtitles) {
       el.cfgEnableYoutubeSubtitles.addEventListener('change', saveCurrentForm);
+    }
+    if (el.cfgShowFloatBall) {
+      el.cfgShowFloatBall.addEventListener('change', saveCurrentForm);
+    }
+    if (el.cfgPageDisplayStyle) {
+      el.cfgPageDisplayStyle.addEventListener('change', saveCurrentForm);
     }
     el.testGmailBtn.addEventListener('click', async () => {
       el.testGmailBtn.disabled = true;

@@ -45,6 +45,11 @@ const {
   synthesizeNaturalSpeech
 } = require('./ttsService');
 const Morpheme = require('../shared/morphemeEngine');
+const {
+  buildTriggerReadButtons,
+  computeTriggerWindowWidth
+} = require('../shared/accentButtons');
+const { parseDomainWhitelist } = require('../shared/youtubeSubtitleParser');
 
 app.setName('KZ翻譯 桌面版');
 if (process.platform === 'win32') {
@@ -294,9 +299,20 @@ function showTriggerNearCursor(selectionInfo) {
     y: selectionInfo.y
   };
   const win = ensureTriggerWindow();
-  const pos = clampWindowPos(selectionInfo.x, selectionInfo.y, 98, 42, 10, 14);
-  win.setBounds({ x: pos.x, y: pos.y, width: 98, height: 42 });
-  win.webContents.send('kz:trigger-payload', { text: selectionInfo.text });
+  const readButtons = buildTriggerReadButtons(
+    selectionInfo.text,
+    settings.multiEnglishAccents,
+    settings.learningLang
+  );
+  const winW = computeTriggerWindowWidth(readButtons.length);
+  const pos = clampWindowPos(selectionInfo.x, selectionInfo.y, winW, 42, 10, 14);
+  win.setResizable(true);
+  win.setBounds({ x: pos.x, y: pos.y, width: winW, height: 42 });
+  win.setResizable(false);
+  win.webContents.send('kz:trigger-payload', {
+    text: selectionInfo.text,
+    readButtons
+  });
   win.showInactive();
 }
 
@@ -446,11 +462,29 @@ function applyAutoStartSetting(enabled) {
   } catch (_) {}
 }
 
+function toggleDomainWhitelistInSettings(hostname) {
+  const host = String(hostname || '').trim().toLowerCase();
+  if (!host) return false;
+  const list = parseDomainWhitelist(settings.autoTranslateDomains || '');
+  const existsIdx = list.findIndex((d) => host === d || host.endsWith(`.${d}`));
+  let added = false;
+  if (existsIdx !== -1) {
+    list.splice(existsIdx, 1);
+    added = false;
+  } else {
+    list.push(host);
+    added = true;
+  }
+  updateAndBroadcastSettings({ autoTranslateDomains: list.join('\n') });
+  return added;
+}
+
 function updateTrayMenu() {
   if (!tray) return;
   const modeLabel = settings.triggerMode === 'auto'
     ? '目前模式：自動滑鼠選字＋快捷鍵'
     : `目前模式：僅快捷鍵 (${settings.hotkey || 'Alt+Q'})`;
+  const curStyle = settings.pageDisplayStyle || 'normal';
 
   const macPermItems = process.platform === 'darwin'
     ? (() => {
@@ -472,12 +506,27 @@ function updateTrayMenu() {
 
   const menu = Menu.buildFromTemplate([
     { label: '開啟 KZ翻譯 主視窗／單字本', click: () => openSettingsWindow() },
-    { label: '🎬 開啟 YouTube 雙語字幕播放器', click: () => youtubeManager && youtubeManager.open() },
+    { label: '🌐 開啟雙語網頁／YouTube 播放器', click: () => youtubeManager && youtubeManager.open() },
     {
       label: 'YouTube 雙語字幕疊加',
       type: 'checkbox',
       checked: settings.enableYoutubeSubtitles !== false,
       click: () => updateAndBroadcastSettings({ enableYoutubeSubtitles: !(settings.enableYoutubeSubtitles !== false) })
+    },
+    {
+      label: '網頁右側顯示「譯」懸浮球',
+      type: 'checkbox',
+      checked: settings.showFloatBall !== false,
+      click: () => updateAndBroadcastSettings({ showFloatBall: !(settings.showFloatBall !== false) })
+    },
+    {
+      label: '網頁雙語顯示樣式',
+      submenu: [
+        { label: '經典紫色側邊線（預設）', type: 'radio', checked: curStyle === 'normal', click: () => updateAndBroadcastSettings({ pageDisplayStyle: 'normal' }) },
+        { label: '虛線底線模式', type: 'radio', checked: curStyle === 'dashed', click: () => updateAndBroadcastSettings({ pageDisplayStyle: 'dashed' }) },
+        { label: '暖黃螢光筆高亮', type: 'radio', checked: curStyle === 'highlight', click: () => updateAndBroadcastSettings({ pageDisplayStyle: 'highlight' }) },
+        { label: '模糊遮罩（滑鼠移過顯示）', type: 'radio', checked: curStyle === 'mask', click: () => updateAndBroadcastSettings({ pageDisplayStyle: 'mask' }) }
+      ]
     },
     { type: 'separator' },
     ...macPermItems,
@@ -711,10 +760,14 @@ function setupIpcHandlers() {
     handleOpenTranslationPopover(pendingSelection.text, pendingSelection.x, pendingSelection.y);
   });
 
-  ipcMain.on('kz:trigger-speak', () => {
+  ipcMain.on('kz:trigger-speak', (_e, accentLang) => {
     hideTriggerWindow();
     if (pendingSelection.text) {
-      dispatchLocalSpeak({ text: pendingSelection.text, isSlow: false });
+      dispatchLocalSpeak({
+        text: pendingSelection.text,
+        isSlow: false,
+        lang: accentLang || ''
+      });
     }
   });
 
@@ -746,6 +799,9 @@ function setupIpcHandlers() {
 
   ipcMain.handle('kz:yt-get-config', () => ({
     enableYoutubeSubtitles: settings.enableYoutubeSubtitles !== false,
+    showFloatBall: settings.showFloatBall !== false,
+    pageDisplayStyle: settings.pageDisplayStyle || 'normal',
+    autoTranslateDomains: settings.autoTranslateDomains || '',
     userLang: settings.userLang || 'zh-TW',
     engine: settings.engine || 'google'
   }));
@@ -766,6 +822,29 @@ function setupIpcHandlers() {
       return { ok: false, error: err?.message || String(err) };
     }
   });
+
+  ipcMain.handle('kz:translate-page-batch', async (_e, payload) => {
+    try {
+      const texts = Array.isArray(payload?.texts) ? payload.texts : [];
+      const translations = await translateSubtitleBatch(texts, settings, {
+        preferFastGoogle: false
+      });
+      return { ok: true, translations };
+    } catch (err) {
+      return { ok: false, error: err?.message || String(err) };
+    }
+  });
+
+  ipcMain.on('kz:web-selection', (_e, info) => {
+    if (settings.paused || settings.triggerMode !== 'auto') return;
+    const text = String(info?.text || '').trim();
+    if (!text) return;
+    showTriggerNearCursor({
+      text,
+      x: Number(info?.x) || 200,
+      y: Number(info?.y) || 200
+    });
+  });
 }
 
 app.whenReady().then(() => {
@@ -781,6 +860,8 @@ app.whenReady().then(() => {
 
   youtubeManager = createYoutubeWindowManager({
     getSettings: () => settings,
+    updateSettings: updateAndBroadcastSettings,
+    toggleDomainWhitelist: toggleDomainWhitelistInSettings,
     loadAppIcon,
     preloadDir: path.join(__dirname, '..', 'preload')
   });

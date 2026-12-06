@@ -77,8 +77,11 @@ const DEFAULT_SETTINGS = {
   // Gmail 草稿單字本同步設定
   gmailDraftSubject: '查詢',
   gmailWebAppUrl: '',
-  // YouTube 雙語字幕播放器設定
-  enableYoutubeSubtitles: true
+  // 內建雙語網頁與 YouTube 雙語字幕設定
+  enableYoutubeSubtitles: true,
+  showFloatBall: true,
+  pageDisplayStyle: 'normal', // 'normal' | 'dashed' | 'highlight' | 'mask'
+  autoTranslateDomains: 'news.ycombinator.com\nreddit.com\ngithub.com'
 };
 
 /**

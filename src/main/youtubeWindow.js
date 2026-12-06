@@ -1,15 +1,145 @@
 /**
- * youtubeWindow.js - KZ翻譯 桌面版內建 YouTube 雙語字幕播放器視窗管理
- * 提供獨立、持續登入的 Chromium 播放器視窗，並注入雙語字幕疊加與原生控制列「雙語」切換鈕樣式。
+ * youtubeWindow.js - KZ翻譯 桌面版內建「雙語網頁 ＆ YouTube 雙語字幕播放器」視窗管理
+ * 支援：
+ *   1. 開啟任意網頁或 YouTube 影片，持久化保留登入狀態 (persist:kz-youtube)
+ *   2. 注入全頁雙語翻譯樣式（4 種顯示樣式＋右側「譯／原」懸浮球）與 YouTube 0ms 雙語字幕樣式
+ *   3. 右鍵選單快速切換雙語翻譯、白名單、顯示樣式與網頁導覽
  */
 
 'use strict';
 
 const path = require('path');
-const { BrowserWindow, shell } = require('electron');
-const { normalizeYoutubeUrl } = require('../shared/youtubeSubtitleParser');
+const { BrowserWindow, Menu, shell } = require('electron');
+const {
+  normalizeBrowserUrl,
+  isHostInDomainWhitelist
+} = require('../shared/youtubeSubtitleParser');
 
 const YT_OVERLAY_CSS = `
+/* =========================================
+   1. 網頁全頁雙語對照翻譯與 4 種顯示樣式
+   ========================================= */
+.imt-bilingual-block {
+  display: block !important;
+  margin-top: 6px !important;
+  margin-bottom: 4px !important;
+  padding: 4px 10px !important;
+  font-size: 0.96em !important;
+  line-height: 1.65 !important;
+  color: inherit !important;
+  opacity: 0.92 !important;
+  border-left: 3px solid #6366f1 !important;
+  background-color: rgba(99, 102, 241, 0.06) !important;
+  border-radius: 0 6px 6px 0 !important;
+  font-family: system-ui, -apple-system, "Microsoft JhengHei", "PingFang TC", sans-serif !important;
+  text-align: start !important;
+  word-break: break-word !important;
+  transition: opacity 0.2s ease, filter 0.2s ease, background-color 0.2s ease !important;
+}
+
+body[data-imt-style="dashed"] .imt-bilingual-block {
+  background-color: transparent !important;
+  border-left: none !important;
+  padding: 2px 0 !important;
+  text-decoration: underline dashed rgba(99, 102, 241, 0.5) !important;
+  text-underline-offset: 4px !important;
+}
+
+body[data-imt-style="mask"] .imt-bilingual-block {
+  filter: blur(5px) !important;
+  cursor: pointer !important;
+}
+body[data-imt-style="mask"] .imt-bilingual-block:hover {
+  filter: blur(0) !important;
+}
+
+body[data-imt-style="highlight"] .imt-bilingual-block {
+  background-color: rgba(250, 204, 21, 0.18) !important;
+  border-left: 3px solid #eab308 !important;
+}
+
+.imt-bilingual-loading {
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 6px !important;
+  font-size: 0.85em !important;
+  color: #6366f1 !important;
+  opacity: 0.78 !important;
+}
+
+.imt-spinner {
+  width: 12px !important;
+  height: 12px !important;
+  border: 2px solid rgba(99, 102, 241, 0.3) !important;
+  border-top-color: #6366f1 !important;
+  border-radius: 50% !important;
+  animation: imt-spin 0.7s linear infinite !important;
+}
+
+@keyframes imt-spin {
+  to { transform: rotate(360deg); }
+}
+
+.imt-bilingual-error {
+  color: #ef4444 !important;
+  border-left-color: #ef4444 !important;
+  background-color: rgba(239, 68, 68, 0.06) !important;
+  font-size: 0.85em !important;
+}
+
+.imt-retry-btn {
+  margin-left: 8px !important;
+  padding: 1px 8px !important;
+  font-size: 12px !important;
+  color: #ffffff !important;
+  background-color: #ef4444 !important;
+  border: none !important;
+  border-radius: 4px !important;
+  cursor: pointer !important;
+}
+
+/* 右側懸浮快捷球（紫色「譯」／翻譯中綠色「原」） */
+#imt-floating-ball {
+  position: fixed !important;
+  right: 16px !important;
+  bottom: 90px !important;
+  z-index: 2147483645 !important;
+  width: 42px !important;
+  height: 42px !important;
+  border-radius: 50% !important;
+  background: linear-gradient(135deg, #6366f1, #4f46e5) !important;
+  color: #ffffff !important;
+  box-shadow: 0 4px 14px rgba(79, 70, 229, 0.4) !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  cursor: pointer !important;
+  user-select: none !important;
+  font-family: system-ui, -apple-system, "PingFang TC", "Microsoft JhengHei", sans-serif !important;
+  font-size: 15px !important;
+  font-weight: 700 !important;
+  transition: transform 0.2s ease, box-shadow 0.2s ease, opacity 0.2s ease !important;
+  opacity: 0.88 !important;
+}
+
+#imt-floating-ball:hover {
+  transform: scale(1.08) !important;
+  opacity: 1 !important;
+  box-shadow: 0 6px 18px rgba(79, 70, 229, 0.55) !important;
+}
+
+#imt-floating-ball.imt-active {
+  background: linear-gradient(135deg, #10b981, #059669) !important;
+  box-shadow: 0 4px 14px rgba(16, 185, 129, 0.45) !important;
+}
+
+#imt-floating-ball[data-hidden="true"] {
+  display: none !important;
+}
+
+/* =========================================
+   2. YouTube 雙語字幕疊加面板樣式
+   ========================================= */
 #imt-yt-bilingual-box {
   position: absolute !important;
   left: 50% !important;
@@ -87,7 +217,7 @@ const YT_OVERLAY_CSS = `
 }
 `;
 
-function createYoutubeWindowManager({ getSettings, loadAppIcon, preloadDir }) {
+function createYoutubeWindowManager({ getSettings, updateSettings, toggleDomainWhitelist, loadAppIcon, preloadDir }) {
   let youtubeWindow = null;
 
   function buildCleanUserAgent(win) {
@@ -105,7 +235,7 @@ function createYoutubeWindowManager({ getSettings, loadAppIcon, preloadDir }) {
   }
 
   function open(rawUrl = '') {
-    const targetUrl = normalizeYoutubeUrl(rawUrl);
+    const targetUrl = normalizeBrowserUrl(rawUrl);
 
     if (youtubeWindow && !youtubeWindow.isDestroyed()) {
       if (youtubeWindow.isMinimized()) youtubeWindow.restore();
@@ -123,7 +253,7 @@ function createYoutubeWindowManager({ getSettings, loadAppIcon, preloadDir }) {
       height: 800,
       minWidth: 760,
       minHeight: 500,
-      title: 'KZ翻譯 — YouTube 雙語字幕播放器',
+      title: 'KZ翻譯 — 雙語網頁 ＆ YouTube 播放器',
       icon: typeof loadAppIcon === 'function' ? loadAppIcon('icon.png') : undefined,
       backgroundColor: '#0f0f0f',
       autoHideMenuBar: true,
@@ -147,6 +277,70 @@ function createYoutubeWindowManager({ getSettings, loadAppIcon, preloadDir }) {
       injectOverlayCss(youtubeWindow);
     });
 
+    youtubeWindow.webContents.on('context-menu', (_event, params) => {
+      if (!youtubeWindow || youtubeWindow.isDestroyed()) return;
+      const currentSettings = typeof getSettings === 'function' ? getSettings() : {};
+      let host = '';
+      try {
+        host = new URL(youtubeWindow.webContents.getURL()).hostname.toLowerCase();
+      } catch (_) {}
+      const whitelisted = host && isHostInDomainWhitelist(host, currentSettings.autoTranslateDomains || '');
+      const style = currentSettings.pageDisplayStyle || 'normal';
+
+      const menuTemplate = [
+        {
+          label: '切換雙語翻譯／還原原文 (Alt+A)',
+          click: () => youtubeWindow.webContents.send('kz:web-toggle-translate')
+        },
+        ...(host ? [{
+          label: whitelisted ? `✅ 已在白名單：${host}（點擊移除）` : `➕ 將 ${host} 加入自動翻譯白名單`,
+          click: () => {
+            if (typeof toggleDomainWhitelist === 'function') {
+              toggleDomainWhitelist(host);
+            }
+          }
+        }] : []),
+        {
+          label: '網頁雙語顯示樣式',
+          submenu: [
+            { label: '經典紫色側邊線（預設）', type: 'radio', checked: style === 'normal', click: () => updateSettings && updateSettings({ pageDisplayStyle: 'normal' }) },
+            { label: '虛線底線模式', type: 'radio', checked: style === 'dashed', click: () => updateSettings && updateSettings({ pageDisplayStyle: 'dashed' }) },
+            { label: '暖黃螢光筆高亮', type: 'radio', checked: style === 'highlight', click: () => updateSettings && updateSettings({ pageDisplayStyle: 'highlight' }) },
+            { label: '模糊遮罩（滑鼠移過顯示）', type: 'radio', checked: style === 'mask', click: () => updateSettings && updateSettings({ pageDisplayStyle: 'mask' }) }
+          ]
+        },
+        {
+          label: '顯示右側「譯」懸浮快捷球',
+          type: 'checkbox',
+          checked: currentSettings.showFloatBall !== false,
+          click: () => updateSettings && updateSettings({ showFloatBall: !(currentSettings.showFloatBall !== false) })
+        },
+        { type: 'separator' },
+        {
+          label: '← 上一頁',
+          enabled: youtubeWindow.webContents.navigationHistory
+            ? youtubeWindow.webContents.navigationHistory.canGoBack()
+            : youtubeWindow.webContents.canGoBack(),
+          click: () => youtubeWindow.webContents.goBack()
+        },
+        {
+          label: '→ 下一頁',
+          enabled: youtubeWindow.webContents.navigationHistory
+            ? youtubeWindow.webContents.navigationHistory.canGoForward()
+            : youtubeWindow.webContents.canGoForward(),
+          click: () => youtubeWindow.webContents.goForward()
+        },
+        { label: '🔄 重新整理', click: () => youtubeWindow.webContents.reload() },
+        { label: '🎬 前往 YouTube 首頁', click: () => youtubeWindow.loadURL('https://www.youtube.com/', { userAgent: cleanUa }) },
+        ...(params.linkURL ? [
+          { type: 'separator' },
+          { label: '在系統預設瀏覽器開啟此連結', click: () => shell.openExternal(params.linkURL).catch(() => {}) }
+        ] : [])
+      ];
+
+      Menu.buildFromTemplate(menuTemplate).popup({ window: youtubeWindow });
+    });
+
     youtubeWindow.webContents.setWindowOpenHandler(({ url }) => {
       try {
         const parsed = new URL(url);
@@ -166,14 +360,9 @@ function createYoutubeWindowManager({ getSettings, loadAppIcon, preloadDir }) {
             }
           };
         }
-        if (
-          host === 'youtube.com' ||
-          host.endsWith('.youtube.com') ||
-          host === 'youtu.be' ||
-          host.endsWith('.youtu.be')
-        ) {
+        if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
           if (youtubeWindow && !youtubeWindow.isDestroyed()) {
-            youtubeWindow.loadURL(normalizeYoutubeUrl(url), { userAgent: cleanUa });
+            youtubeWindow.loadURL(normalizeBrowserUrl(url), { userAgent: cleanUa });
           }
           return { action: 'deny' };
         }
@@ -198,6 +387,9 @@ function createYoutubeWindowManager({ getSettings, loadAppIcon, preloadDir }) {
     const s = nextSettings || (typeof getSettings === 'function' ? getSettings() : {});
     youtubeWindow.webContents.send('kz:yt-settings-updated', {
       enableYoutubeSubtitles: s.enableYoutubeSubtitles !== false,
+      showFloatBall: s.showFloatBall !== false,
+      pageDisplayStyle: s.pageDisplayStyle || 'normal',
+      autoTranslateDomains: s.autoTranslateDomains || '',
       userLang: s.userLang || 'zh-TW',
       engine: s.engine || 'google'
     });

@@ -269,6 +269,56 @@ function normalizeYoutubeUrl(rawInput) {
   return 'https://www.youtube.com/';
 }
 
+function parseDomainWhitelist(rawStr) {
+  return String(rawStr || '')
+    .split(/[\n,;]+/)
+    .map((s) => s.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, ''))
+    .filter(Boolean);
+}
+
+function isHostInDomainWhitelist(hostname, rawWhitelist) {
+  const host = String(hostname || '').trim().toLowerCase();
+  if (!host) return false;
+  const list = parseDomainWhitelist(rawWhitelist);
+  return list.some((domain) => host === domain || host.endsWith(`.${domain}`));
+}
+
+function normalizeBrowserUrl(rawInput) {
+  const raw = String(rawInput || '').trim();
+  if (!raw) return 'https://www.youtube.com/';
+
+  if (/^[a-zA-Z0-9_-]{11}$/.test(raw) && !raw.includes('.')) {
+    return `https://www.youtube.com/watch?v=${raw}`;
+  }
+
+  let candidate = raw;
+  if (!/^https?:\/\//i.test(candidate)) {
+    candidate = `https://${candidate}`;
+  }
+
+  try {
+    const u = new URL(candidate);
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') {
+      return 'https://www.youtube.com/';
+    }
+    const host = u.hostname.toLowerCase();
+    if (host === 'youtu.be' || host.endsWith('.youtu.be')) {
+      const vid = u.pathname.replace(/^\/+/, '').split('/')[0];
+      if (vid) {
+        const out = new URL('https://www.youtube.com/watch');
+        out.searchParams.set('v', vid);
+        const t = u.searchParams.get('t');
+        if (t) out.searchParams.set('t', t);
+        return out.toString();
+      }
+      return 'https://www.youtube.com/';
+    }
+    return u.toString();
+  } catch (_) {}
+
+  return 'https://www.youtube.com/';
+}
+
 module.exports = {
   normalizeLangForMatch,
   isLangMatchingTarget,
@@ -278,5 +328,8 @@ module.exports = {
   findActiveCueIndex,
   findNextCueIndex,
   isRollingContinuation,
-  normalizeYoutubeUrl
+  normalizeYoutubeUrl,
+  parseDomainWhitelist,
+  isHostInDomainWhitelist,
+  normalizeBrowserUrl
 };

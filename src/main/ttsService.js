@@ -187,8 +187,10 @@ async function synthesizeNaturalSpeech(text, options = {}, settings = {}) {
     return { fallbackLocal: true, lang };
   }
 
+  const preferredVoice = String(settings.edgeEnglishVoice || '').trim();
+  const preferredMatchesLang = preferredVoice && preferredVoice.toLowerCase().startsWith(`${lang.toLowerCase()}-`);
   const edgeVoice = (options.edgeVoice && String(options.edgeVoice).trim())
-    || (lang.startsWith('en') && settings.edgeEnglishVoice && lang === 'en-US' ? settings.edgeEnglishVoice : '')
+    || (preferredMatchesLang ? preferredVoice : '')
     || DEFAULT_EDGE_VOICE_BY_LANG[lang]
     || 'en-US-JennyNeural';
 

@@ -146,7 +146,8 @@
     .field input[type="text"],
     .field input[type="password"],
     .field input[type="url"],
-    .field select {
+    .field select,
+    .field textarea {
       width: 100%;
       padding: 8px 10px;
       border: 1px solid var(--border-strong);
@@ -154,6 +155,22 @@
       background-color: var(--bg-page);
       font-size: 13.5px;
     }
+    .field textarea {
+      min-height: 82px;
+      resize: vertical;
+      font-family: var(--font-mono);
+      line-height: 1.5;
+    }
+    .accent-dot {
+      display: inline-block;
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+    .accent-dot--green { background-color: #22C55E; }
+    .accent-dot--light-red { background-color: #F87171; }
+    .accent-dot--light-blue { background-color: #38BDF8; }
     .field-hint {
       margin-top: 4px;
       font-size: 12px;
@@ -269,7 +286,7 @@
       </nav>
 
       <div style="display:flex;align-items:center;gap:8px;">
-        <button type="button" class="btn btn-sm" id="topbarYtBtn">🎬 YouTube 雙語</button>
+        <button type="button" class="btn btn-sm" id="topbarYtBtn">🌐 雙語瀏覽器 / YouTube</button>
         <span class="status-pill" id="liveStatusPill">自動劃詞運行中</span>
       </div>
     </div>
@@ -340,16 +357,44 @@
         <div id="testResultBox" style="margin-top:14px;"></div>
       </div>
 
-      <!-- YouTube 雙語字幕播放器 -->
+      <!-- 內建雙語瀏覽器、白名單自動翻譯與 YouTube 雙語字幕播放器 -->
       <div class="surface">
-        <h2>🎬 YouTube 雙語字幕播放器（內建 0ms 預先翻譯）</h2>
-        <p class="surface-desc">在獨立播放器開啟 YouTube 影片並自動將英文字幕（或其他語言字幕）轉成「原文＋繁體中文」雙語同步疊加，不依賴 Chrome 擴充功能，支援進度條預譯與播放器內「雙語」一鍵開關。</p>
-        <div class="test-row">
-          <input type="text" id="ytUrlInput" class="test-input" placeholder="貼上 YouTube 影片網址或 ID（留空則開啟 YouTube 首頁）...">
-          <button type="button" class="btn btn-primary" id="openYtPlayerBtn">🎬 開啟 YouTube 雙語播放器</button>
+        <h2>🌐 內建雙語瀏覽器 ＆ YouTube 雙語字幕播放器</h2>
+        <p class="surface-desc">開啟白名單網域會自動雙語翻譯，右側懸浮球可一鍵切換「譯／原」還原為翻譯前；支援 4 種網頁雙語樣式及 YouTube 0ms 時間軸預先翻譯字幕。</p>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;">
+          <input type="text" id="ytUrlInput" class="test-input" style="flex:1;min-width:240px;" placeholder="輸入任意網址（如 news.ycombinator.com、github.com）或 YouTube 影片網址...">
+          <button type="button" class="btn btn-primary" id="openYtPlayerBtn">🌐 開啟雙語網頁</button>
+          <button type="button" class="btn" id="openYtHomeBtn">🎬 開啟 YouTube</button>
         </div>
-        <div style="margin-top:10px;">
-          <label class="checkbox-row"><input type="checkbox" id="cfgEnableYoutubeSubtitles" checked>啟用 YouTube 雙語字幕疊加（0ms 時間軸預先翻譯）</label>
+
+        <div class="field-grid">
+          <div class="field">
+            <label for="cfgPageDisplayStyle">雙語顯示樣式</label>
+            <select id="cfgPageDisplayStyle">
+              <option value="normal">經典紫色側邊線（預設）</option>
+              <option value="dashed">虛線底線模式</option>
+              <option value="highlight">暖黃螢光筆高亮</option>
+              <option value="mask">模糊遮罩（滑鼠移過顯示）</option>
+            </select>
+          </div>
+          <div class="field">
+            <div class="field-group-label">網頁與影片疊加控制</div>
+            <div style="padding-top:4px;display:flex;flex-direction:column;gap:6px;">
+              <label class="checkbox-row"><input type="checkbox" id="cfgShowFloatBall" checked>在網頁右側顯示「譯」懸浮快捷球（點擊切換／還原原文）</label>
+              <label class="checkbox-row"><input type="checkbox" id="cfgEnableYoutubeSubtitles" checked>🎬 啟用 YouTube 影片雙語字幕自動疊加（請先開啟 CC 字幕）</label>
+            </div>
+          </div>
+        </div>
+
+        <div class="field" style="margin-top:10px;">
+          <label for="cfgAutoTranslateDomains">🌐 特定網域自動翻譯白名單（打開以下網域時自動啟動雙語翻譯，每行一個網域）</label>
+          <textarea id="cfgAutoTranslateDomains" placeholder="news.ycombinator.com&#10;reddit.com&#10;github.com"></textarea>
+          <div class="field-hint">支援子網域匹配（例如填寫 reddit.com 也會匹配 old.reddit.com）。</div>
+        </div>
+
+        <div class="save-bar">
+          <span class="field-hint">變更白名單、懸浮球或顯示樣式後點擊儲存即立即套用至開啟中的瀏覽視窗。</span>
+          <button type="button" class="btn btn-primary" id="saveWebConfigBtn">儲存網頁翻譯設定</button>
         </div>
       </div>
     </section>
@@ -457,11 +502,17 @@
             <select id="cfgGeminiTtsVoice"></select>
           </div>
         </div>
+        <div class="field" id="multiEnglishAccentsWrap">
+          <div class="field-group-label">英文多口音發音按鈕選項（翻譯學習語言為英文時啟用，選字出現對應顏色 [讀] 按鈕）</div>
+          <label class="checkbox-row"><input type="checkbox" class="accent-chk" value="en-AU"><span class="accent-dot accent-dot--green"></span>澳洲 (en-AU・綠色)</label>
+          <label class="checkbox-row"><input type="checkbox" class="accent-chk" value="en-GB"><span class="accent-dot accent-dot--light-red"></span>英國 (en-GB・淺紅色)</label>
+          <label class="checkbox-row"><input type="checkbox" class="accent-chk" value="en-US"><span class="accent-dot accent-dot--light-blue"></span>美國 (en-US・淺藍色)</label>
+          <div class="field-hint">勾選澳洲、英國、美國時，選取英文文字會依序出現 [譯][讀(綠)][讀(淺紅)][讀(淺藍)]；非英語文字一律顯示單一淺藍色 [讀]。</div>
+        </div>
+        <div class="field is-hidden" id="nonEnglishAccentHint">
+          <div class="field-hint">目前翻譯學習語言為非英語：選字時統一顯示單一淺藍色 [讀] 按鈕。若需勾選多組英語口音，請將上方「學習語言」選為英文。</div>
+        </div>
         <div class="field">
-          <div class="field-group-label">英文多口音依序朗讀選項</div>
-          <label class="checkbox-row"><input type="checkbox" class="accent-chk" value="en-US">美式 (en-US)</label>
-          <label class="checkbox-row"><input type="checkbox" class="accent-chk" value="en-GB">英式 (en-GB)</label>
-          <label class="checkbox-row"><input type="checkbox" class="accent-chk" value="en-AU">澳洲 (en-AU)</label>
           <button type="button" class="btn btn-sm" id="testVoiceBtn">試聽自然人聲</button>
         </div>
       </div>

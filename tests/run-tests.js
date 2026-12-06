@@ -34,8 +34,15 @@ const {
   findActiveCueIndex,
   findNextCueIndex,
   isRollingContinuation,
-  normalizeYoutubeUrl
+  normalizeYoutubeUrl,
+  parseDomainWhitelist,
+  isHostInDomainWhitelist,
+  normalizeBrowserUrl
 } = require('../src/shared/youtubeSubtitleParser');
+const {
+  buildTriggerReadButtons,
+  computeTriggerWindowWidth
+} = require('../src/shared/accentButtons');
 
 async function run() {
   let passed = 0;
@@ -50,6 +57,7 @@ async function run() {
     const files = [
       'src/shared/morphemeEngine.js',
       'src/shared/youtubeSubtitleParser.js',
+      'src/shared/accentButtons.js',
       'src/main/settingsStore.js',
       'src/main/selectionWatcher.js',
       'src/main/mac-selection-watcher.js',
@@ -176,11 +184,58 @@ async function run() {
     const qLoaded = store.loadGmailQueueState();
     assert.strictEqual(qLoaded.queue.length, 1);
     assert.strictEqual(qLoaded.countMap['查詢'], 3);
-    // 測試 YouTube 雙語字幕預設值與持久化
+    // 測試 YouTube 雙語字幕與網頁白名單／樣式／懸浮球設定持久化
     assert.strictEqual(DEFAULT_SETTINGS.enableYoutubeSubtitles, true);
-    store.saveSettings({ enableYoutubeSubtitles: false });
-    assert.strictEqual(store.loadSettings().enableYoutubeSubtitles, false);
+    assert.strictEqual(DEFAULT_SETTINGS.showFloatBall, true);
+    assert.strictEqual(DEFAULT_SETTINGS.pageDisplayStyle, 'normal');
+    store.saveSettings({
+      enableYoutubeSubtitles: false,
+      showFloatBall: false,
+      pageDisplayStyle: 'highlight',
+      autoTranslateDomains: 'news.ycombinator.com\nbbc.com'
+    });
+    const savedWeb = store.loadSettings();
+    assert.strictEqual(savedWeb.enableYoutubeSubtitles, false);
+    assert.strictEqual(savedWeb.showFloatBall, false);
+    assert.strictEqual(savedWeb.pageDisplayStyle, 'highlight');
+    assert.strictEqual(savedWeb.autoTranslateDomains, 'news.ycombinator.com\nbbc.com');
     fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  // 6c. 檢查多口音 [讀] 按鈕色票與白名單網域匹配
+  check('多口音彩色 [讀] 按鈕規則（澳綠／英淺紅／美淺藍／非英語淺藍）與白名單匹配', () => {
+    const all3 = buildTriggerReadButtons('Hello world', ['en-US', 'en-GB', 'en-AU'], 'en-US');
+    assert.deepStrictEqual(
+      all3.map((b) => `${b.lang}:${b.colorKey}`),
+      ['en-AU:green', 'en-GB:light-red', 'en-US:light-blue']
+    );
+    assert.strictEqual(computeTriggerWindowWidth(all3.length), 182);
+
+    const two = buildTriggerReadButtons('incredible', ['en-AU', 'en-US'], 'en-GB');
+    assert.deepStrictEqual(two.map((b) => `${b.lang}:${b.colorKey}`), ['en-AU:green', 'en-US:light-blue']);
+    assert.strictEqual(computeTriggerWindowWidth(two.length), 140);
+
+    // 非英語文字一律單一淺藍色
+    const zhBtns = buildTriggerReadButtons('今天天氣很好', ['en-AU', 'en-GB', 'en-US'], 'en-US');
+    assert.deepStrictEqual(zhBtns.map((b) => b.colorKey), ['light-blue']);
+    const jaBtns = buildTriggerReadButtons('ありがとうございます', ['en-AU', 'en-GB', 'en-US'], 'en-US');
+    assert.deepStrictEqual(jaBtns.map((b) => b.colorKey), ['light-blue']);
+    const frBtns = buildTriggerReadButtons('café français', ['en-AU', 'en-GB', 'en-US'], 'en-US');
+    assert.deepStrictEqual(frBtns.map((b) => b.colorKey), ['light-blue']);
+
+    // 翻譯學習語言為非英語時，統一單一淺藍色
+    const nonEnLearning = buildTriggerReadButtons('Hello', ['en-AU', 'en-GB', 'en-US'], 'ja-JP');
+    assert.deepStrictEqual(nonEnLearning.map((b) => b.colorKey), ['light-blue']);
+
+    // 白名單網域（含子網域）與網址正規化
+    const wl = 'news.ycombinator.com\nreddit.com\ngithub.com';
+    assert.strictEqual(parseDomainWhitelist(wl).length, 3);
+    assert.strictEqual(isHostInDomainWhitelist('old.reddit.com', wl), true);
+    assert.strictEqual(isHostInDomainWhitelist('github.com', wl), true);
+    assert.strictEqual(isHostInDomainWhitelist('example.org', wl), false);
+    assert.strictEqual(normalizeBrowserUrl('news.ycombinator.com'), 'https://news.ycombinator.com/');
+    assert.strictEqual(normalizeBrowserUrl('https://github.com/kenzk9201-cpu'), 'https://github.com/kenzk9201-cpu');
+    assert.strictEqual(normalizeBrowserUrl('dQw4w9WgXcQ'), 'https://www.youtube.com/watch?v=dQw4w9WgXcQ');
   });
 
   // 6b. 檢查 YouTube 字幕時間軸解析、二分搜尋與網址正規化

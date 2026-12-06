@@ -1,23 +1,26 @@
 /**
- * youtubePreload.js - 內建 YouTube 雙語字幕播放器 Preload（0ms 時間軸預先翻譯＋高速 DOM 備援）
- *   1. document_start 透過 webFrame.executeJavaScript 在 MAIN world 被動攔截 /api/timedtext
- *   2. Isolated world 解析完整時間軸並依播放進度超前批次翻譯（6 句即時啟動＋20 句超前預譯）
- *   3. 零 innerHTML 操作（相容 YouTube Trusted Types），並在播放器控制列內建「雙語」一鍵切換鈕
+ * youtubePreload.js - 內建雙語瀏覽器 ＆ YouTube 雙語字幕播放器 Preload
+ * 功能：
+ *   1. YouTube 頁面：MAIN world 被動攔截 /api/timedtext + 0ms 時間軸預先批次翻譯 + 播放器內「雙語」開關
+ *   2. 任意網頁：白名單網域自動雙語翻譯 + 右側「譯／原」懸浮快捷球（點擊切換還原原文）+ 4 種顯示樣式 + Alt+A
+ *   3. 頁面選字：反白文字自動呼叫桌面版多口音彩色 [譯][讀][讀][讀] 快捷列
  */
 
 'use strict';
 
 const { ipcRenderer, webFrame } = require('electron');
 const {
+  isLangMatchingTarget,
   isTextAlreadyTargetLang,
   parseYoutubeTimedtext,
   findActiveCueIndex,
   findNextCueIndex,
-  isRollingContinuation
+  isRollingContinuation,
+  isHostInDomainWhitelist
 } = require('../shared/youtubeSubtitleParser');
 
 // =========================================================
-// 1. MAIN world 被動攔截 /api/timedtext（fetch + XHR）
+// 1. MAIN world 被動攔截 YouTube /api/timedtext（僅在 youtube.com 注入）
 // =========================================================
 const MAIN_HOOK_SOURCE = `(() => {
   if (window.__KZ_YT_HOOK_INSTALLED__) return;
@@ -103,19 +106,298 @@ const MAIN_HOOK_SOURCE = `(() => {
   }
 })();`;
 
-try {
-  webFrame.executeJavaScript(MAIN_HOOK_SOURCE, true).catch(() => {});
-} catch (_) {}
+if ((window.location.hostname || '').includes('youtube.com')) {
+  try {
+    webFrame.executeJavaScript(MAIN_HOOK_SOURCE, true).catch(() => {});
+  } catch (_) {}
+}
 
 // =========================================================
-// 2. Isolated world 雙模式 0ms 雙語字幕引擎
+// 2. 共用設定狀態
 // =========================================================
 let config = {
   enableYoutubeSubtitles: true,
+  showFloatBall: true,
+  pageDisplayStyle: 'normal',
+  autoTranslateDomains: 'news.ycombinator.com\nreddit.com\ngithub.com',
   userLang: 'zh-TW',
   engine: 'google'
 };
 
+// =========================================================
+// 3. 全頁雙語翻譯＋右側懸浮球（「譯」／「原」）＋ 4 種顯示樣式
+// =========================================================
+const BLOCK_SELECTORS = 'p, h1, h2, h3, h4, h5, h6, li, blockquote, dd, dt, figcaption, caption, td, th';
+const EXCLUDE_SELECTORS = 'code, pre, script, style, noscript, svg, canvas, textarea, input, select, nav, footer, .imt-bilingual-block, #imt-floating-ball, #imt-yt-bilingual-box, #movie_player, .html5-video-player, .ytp-caption-window-container, [contenteditable="true"], [translate="no"], .notranslate';
+
+let isPageTranslating = false;
+let pageIntersectionObserver = null;
+let pageMutationObserver = null;
+let pagePendingElements = [];
+let pageFlushTimer = null;
+let pageActiveRequests = 0;
+let pageRequestQueue = [];
+
+function applyPageDisplayStyle(style) {
+  if (document.body) {
+    document.body.setAttribute('data-imt-style', style || 'normal');
+  }
+}
+
+function createFloatingBall() {
+  if (window !== window.top || !document.body) return;
+  if (document.getElementById('imt-floating-ball')) {
+    updateFloatingBallState();
+    return;
+  }
+  const ball = document.createElement('div');
+  ball.id = 'imt-floating-ball';
+  ball.className = 'notranslate';
+  ball.setAttribute('translate', 'no');
+  ball.addEventListener('click', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    togglePageTranslation();
+  });
+  document.body.appendChild(ball);
+  updateFloatingBallState();
+}
+
+function updateFloatingBallState() {
+  const ball = document.getElementById('imt-floating-ball');
+  if (!ball) return;
+  ball.setAttribute('data-hidden', config.showFloatBall ? 'false' : 'true');
+  if (isPageTranslating) {
+    ball.classList.add('imt-active');
+    ball.textContent = '原';
+    ball.title = 'KZ翻譯 雙語開啟中（點擊還原為翻譯前原文）';
+  } else {
+    ball.classList.remove('imt-active');
+    ball.textContent = '譯';
+    ball.title = '點擊切換 KZ翻譯 網頁雙語對照 (Alt+A)';
+  }
+}
+
+function extractCleanBlockText(el) {
+  const clone = el.cloneNode(true);
+  clone.querySelectorAll('.imt-bilingual-block, script, style, svg, code, pre').forEach((n) => n.remove());
+  return (clone.innerText || clone.textContent || '').replace(/\s+/g, ' ').trim();
+}
+
+function shouldTranslateBlockElement(el) {
+  if (!el || el.hasAttribute('data-imt-state')) return false;
+  if (el.closest(EXCLUDE_SELECTORS)) return false;
+
+  const nestedBlocks = el.querySelectorAll('p, h1, h2, h3, h4, h5, h6, li, blockquote');
+  if (nestedBlocks.length > 0) return false;
+
+  const style = window.getComputedStyle(el);
+  if (style.display === 'none' || style.visibility === 'hidden') return false;
+
+  const text = extractCleanBlockText(el);
+  if (text.length < 3) return false;
+  if (/^[\d\s\W_]+$/.test(text)) return false;
+  if (/^https?:\/\/\S+$/i.test(text)) return false;
+  if (isTextAlreadyTargetLang(text, config.userLang)) return false;
+
+  return true;
+}
+
+function scanAndObservePageElements(root) {
+  if (!root || !pageIntersectionObserver) return;
+  const candidates = [];
+  if (root.matches && root.matches(BLOCK_SELECTORS)) candidates.push(root);
+  if (root.querySelectorAll) candidates.push(...root.querySelectorAll(BLOCK_SELECTORS));
+
+  for (const el of candidates) {
+    if (shouldTranslateBlockElement(el)) {
+      el.setAttribute('data-imt-state', 'observed');
+      pageIntersectionObserver.observe(el);
+    }
+  }
+}
+
+function enqueuePageElement(el) {
+  if (!isPageTranslating) return;
+  const text = extractCleanBlockText(el);
+  if (!text) return;
+
+  el.setAttribute('data-imt-state', 'queued');
+
+  const block = document.createElement('span');
+  block.className = 'imt-bilingual-block imt-bilingual-loading notranslate';
+  block.setAttribute('translate', 'no');
+  const spinner = document.createElement('span');
+  spinner.className = 'imt-spinner';
+  const label = document.createElement('span');
+  label.textContent = '翻譯中...';
+  block.appendChild(spinner);
+  block.appendChild(label);
+  el.appendChild(block);
+
+  pagePendingElements.push({ el, text, block });
+  if (pagePendingElements.length >= 8) {
+    flushPagePendingBatch();
+  } else if (!pageFlushTimer) {
+    pageFlushTimer = setTimeout(flushPagePendingBatch, 120);
+  }
+}
+
+function flushPagePendingBatch() {
+  if (pageFlushTimer) {
+    clearTimeout(pageFlushTimer);
+    pageFlushTimer = null;
+  }
+  if (pagePendingElements.length === 0) return;
+
+  const batch = pagePendingElements.splice(0, 8);
+  pageRequestQueue.push(batch);
+  processPageQueue();
+
+  if (pagePendingElements.length > 0) {
+    pageFlushTimer = setTimeout(flushPagePendingBatch, 80);
+  }
+}
+
+function processPageQueue() {
+  while (pageActiveRequests < 2 && pageRequestQueue.length > 0) {
+    const batch = pageRequestQueue.shift();
+    pageActiveRequests++;
+    executePageBatchTranslation(batch).finally(() => {
+      pageActiveRequests--;
+      processPageQueue();
+    });
+  }
+}
+
+async function executePageBatchTranslation(batch) {
+  if (!isPageTranslating) return;
+  const texts = batch.map((item) => item.text);
+
+  try {
+    const res = await ipcRenderer.invoke('kz:translate-page-batch', { texts });
+    if (!isPageTranslating) return;
+    if (!res || !res.ok || !Array.isArray(res.translations)) {
+      throw new Error(res?.error || '翻譯請求失敗');
+    }
+
+    batch.forEach((item, index) => {
+      const translatedText = String(res.translations[index] || '').trim();
+      if (!item.block.isConnected) return;
+
+      if (translatedText && translatedText.toLowerCase() !== item.text.toLowerCase()) {
+        item.block.className = 'imt-bilingual-block notranslate';
+        item.block.textContent = translatedText;
+        item.el.setAttribute('data-imt-state', 'done');
+      } else {
+        item.block.remove();
+        item.el.setAttribute('data-imt-state', 'skipped');
+      }
+    });
+  } catch (err) {
+    batch.forEach((item) => {
+      if (!item.block.isConnected) return;
+      item.block.className = 'imt-bilingual-block imt-bilingual-error notranslate';
+      item.block.textContent = `翻譯失敗：${err?.message || err}`;
+
+      const retryBtn = document.createElement('button');
+      retryBtn.type = 'button';
+      retryBtn.className = 'imt-retry-btn';
+      retryBtn.textContent = '重試';
+      retryBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        e.preventDefault();
+        item.block.className = 'imt-bilingual-block imt-bilingual-loading notranslate';
+        item.block.textContent = '重新翻譯中...';
+        executePageBatchTranslation([item]);
+      });
+      item.block.appendChild(retryBtn);
+    });
+  }
+}
+
+function startPageTranslation() {
+  if (isPageTranslating || !document.body) return;
+  isPageTranslating = true;
+  applyPageDisplayStyle(config.pageDisplayStyle);
+
+  pageIntersectionObserver = new IntersectionObserver((entries) => {
+    if (!isPageTranslating) return;
+    entries.forEach((entry) => {
+      if (entry.isIntersecting) {
+        const el = entry.target;
+        pageIntersectionObserver.unobserve(el);
+        enqueuePageElement(el);
+      }
+    });
+  }, { rootMargin: '250px 0px 250px 0px', threshold: 0.01 });
+
+  scanAndObservePageElements(document.body);
+
+  pageMutationObserver = new MutationObserver((mutations) => {
+    if (!isPageTranslating) return;
+    for (const mutation of mutations) {
+      mutation.addedNodes.forEach((node) => {
+        if (node.nodeType === 1) {
+          if (
+            node.classList?.contains('imt-bilingual-block') ||
+            node.id === 'imt-floating-ball' ||
+            node.id === 'imt-yt-bilingual-box'
+          ) {
+            return;
+          }
+          scanAndObservePageElements(node);
+        }
+      });
+    }
+  });
+  pageMutationObserver.observe(document.body, { childList: true, subtree: true });
+  updateFloatingBallState();
+}
+
+function stopAndRestorePageTranslation() {
+  isPageTranslating = false;
+  if (pageIntersectionObserver) {
+    pageIntersectionObserver.disconnect();
+    pageIntersectionObserver = null;
+  }
+  if (pageMutationObserver) {
+    pageMutationObserver.disconnect();
+    pageMutationObserver = null;
+  }
+  if (pageFlushTimer) {
+    clearTimeout(pageFlushTimer);
+    pageFlushTimer = null;
+  }
+  pagePendingElements = [];
+  pageRequestQueue = [];
+
+  document.querySelectorAll('.imt-bilingual-block').forEach((el) => el.remove());
+  document.querySelectorAll('[data-imt-state]').forEach((el) => el.removeAttribute('data-imt-state'));
+  updateFloatingBallState();
+}
+
+function togglePageTranslation() {
+  if (isPageTranslating) {
+    stopAndRestorePageTranslation();
+  } else {
+    startPageTranslation();
+  }
+}
+
+function checkAutoTranslateWhitelist() {
+  if (window !== window.top) return;
+  if (isYouTubeVideoPage()) return;
+  if (isHostInDomainWhitelist(window.location.hostname, config.autoTranslateDomains)) {
+    if (!isPageTranslating) {
+      startPageTranslation();
+    }
+  }
+}
+
+// =========================================================
+// 4. YouTube 雙模式 0ms 雙語字幕引擎
+// =========================================================
 let ytObserver = null;
 let ytObservedContainer = null;
 let ytActivePlayer = null;
@@ -199,7 +481,6 @@ function clearYoutubeTranslationCache() {
   ytTrackEpoch++;
   if (ytTrack && Array.isArray(ytTrack.cues)) {
     const sample = ytTrack.cues.slice(0, 5).map((c) => c.text).join(' ');
-    const { isLangMatchingTarget } = require('../shared/youtubeSubtitleParser');
     ytTrack.isSameAsUserLang =
       isLangMatchingTarget(ytTrack.lang, config.userLang) ||
       isTextAlreadyTargetLang(sample, config.userLang);
@@ -269,9 +550,7 @@ function isYoutubeCaptionsEnabled(player) {
 
 function ensureYoutubeSubtitleBox(player) {
   if (!player) return;
-  if (ytSubBox && ytSubBox.parentElement === player && ytSubBox.isConnected) {
-    return;
-  }
+  if (ytSubBox && ytSubBox.parentElement === player && ytSubBox.isConnected) return;
   player.querySelectorAll('#imt-yt-bilingual-box').forEach((el) => el.remove());
   if (ytSubBox && ytSubBox.isConnected) ytSubBox.remove();
 
@@ -334,12 +613,8 @@ function ensurePlayerToggleButton(player) {
 }
 
 function hideYoutubeSubtitleBox() {
-  if (ytSubBox && ytSubBox.style.display !== 'none') {
-    ytSubBox.style.display = 'none';
-  }
-  if (ytActivePlayer) {
-    ytActivePlayer.classList.remove('imt-yt-sub-active');
-  }
+  if (ytSubBox && ytSubBox.style.display !== 'none') ytSubBox.style.display = 'none';
+  if (ytActivePlayer) ytActivePlayer.classList.remove('imt-yt-sub-active');
   if (ytTranslateTimer) {
     clearTimeout(ytTranslateTimer);
     ytTranslateTimer = null;
@@ -423,10 +698,7 @@ async function ensureTrackPrefetch(startIdx) {
   const texts = batchCues.map((c) => c.text);
 
   try {
-    const res = await ipcRenderer.invoke('kz:translate-subtitles', {
-      texts,
-      preferFastGoogle: false
-    });
+    const res = await ipcRenderer.invoke('kz:translate-subtitles', { texts, preferFastGoogle: false });
     if (res && res.ok && Array.isArray(res.translations)) {
       batchCues.forEach((cue, idx) => {
         const rawTrans = String(res.translations[idx] || '').trim();
@@ -453,9 +725,7 @@ async function ensureTrackPrefetch(startIdx) {
 }
 
 function syncYoutubeTrackDisplay() {
-  if (!ytTrack || !ytActivePlayer || !ytActivePlayer.isConnected || !config.enableYoutubeSubtitles) {
-    return false;
-  }
+  if (!ytTrack || !ytActivePlayer || !ytActivePlayer.isConnected || !config.enableYoutubeSubtitles) return false;
   const currentVid = getCurrentYoutubeVideoId();
   if (ytTrack.videoId && currentVid && ytTrack.videoId !== currentVid) {
     ytTrack = null;
@@ -531,11 +801,7 @@ function syncYoutubeCaption() {
   const rawText = visualLines.length > 0
     ? visualLines.join(' ').replace(/\s+/g, ' ').trim()
     : extractYoutubeCaptionText(captionContainer);
-  if (!rawText) {
-    hideYoutubeSubtitleBox();
-    return;
-  }
-  if (isTextAlreadyTargetLang(rawText, config.userLang)) {
+  if (!rawText || isTextAlreadyTargetLang(rawText, config.userLang)) {
     hideYoutubeSubtitleBox();
     return;
   }
@@ -554,10 +820,7 @@ function syncYoutubeCaption() {
 
   if (ytLocalCache.has(rawText)) {
     ytPendingText = '';
-    if (ytTranslateTimer) {
-      clearTimeout(ytTranslateTimer);
-      ytTranslateTimer = null;
-    }
+    if (ytTranslateTimer) { clearTimeout(ytTranslateTimer); ytTranslateTimer = null; }
     const cached = ytLocalCache.get(rawText);
     ytLastTranslatedSource = rawText;
     if (ytTransEl && ytTransEl.textContent !== cached) ytTransEl.textContent = cached;
@@ -568,10 +831,7 @@ function syncYoutubeCaption() {
     const combinedCached = visualLines.map((line) => ytLocalCache.get(line)).filter(Boolean).join(' ');
     setYoutubeLocalCache(rawText, combinedCached);
     ytPendingText = '';
-    if (ytTranslateTimer) {
-      clearTimeout(ytTranslateTimer);
-      ytTranslateTimer = null;
-    }
+    if (ytTranslateTimer) { clearTimeout(ytTranslateTimer); ytTranslateTimer = null; }
     ytLastTranslatedSource = rawText;
     if (ytTransEl && ytTransEl.textContent !== combinedCached) ytTransEl.textContent = combinedCached;
     return;
@@ -588,10 +848,7 @@ function syncYoutubeCaption() {
 
 function scheduleYoutubeTranslation(text, isExtending, visualLines = []) {
   ytPendingText = text;
-  if (ytTranslateTimer) {
-    clearTimeout(ytTranslateTimer);
-    ytTranslateTimer = null;
-  }
+  if (ytTranslateTimer) { clearTimeout(ytTranslateTimer); ytTranslateTimer = null; }
   if (ytActiveDomRequests >= 2) return;
 
   const now = Date.now();
@@ -613,10 +870,7 @@ async function runYoutubeTranslationWorker(linesHint = []) {
   const now = Date.now();
   if (now < ytCooldownUntil) {
     if (!ytTranslateTimer) {
-      ytTranslateTimer = setTimeout(() => {
-        ytTranslateTimer = null;
-        runYoutubeTranslationWorker();
-      }, ytCooldownUntil - now);
+      ytTranslateTimer = setTimeout(() => { ytTranslateTimer = null; runYoutubeTranslationWorker(); }, ytCooldownUntil - now);
     }
     return;
   }
@@ -633,10 +887,7 @@ async function runYoutubeTranslationWorker(linesHint = []) {
     }
     if (ytPendingText && ytPendingText !== targetText && !ytTranslateTimer) {
       const nextWait = Math.max(40, ytLastRequestAt + 120 - Date.now(), ytCooldownUntil - Date.now());
-      ytTranslateTimer = setTimeout(() => {
-        ytTranslateTimer = null;
-        runYoutubeTranslationWorker();
-      }, nextWait);
+      ytTranslateTimer = setTimeout(() => { ytTranslateTimer = null; runYoutubeTranslationWorker(); }, nextWait);
     }
     return;
   }
@@ -650,18 +901,13 @@ async function runYoutubeTranslationWorker(linesHint = []) {
       ? linesHint
       : [];
     const payloadTexts = cleanLines.length >= 2 ? [...cleanLines, targetText] : [targetText];
-    const res = await ipcRenderer.invoke('kz:translate-subtitles', {
-      texts: payloadTexts,
-      preferFastGoogle: true
-    });
+    const res = await ipcRenderer.invoke('kz:translate-subtitles', { texts: payloadTexts, preferFastGoogle: true });
 
     if (res && res.ok && Array.isArray(res.translations)) {
       if (cleanLines.length >= 2) {
         cleanLines.forEach((line, idx) => {
           const lineTrans = String(res.translations[idx] || '').trim();
-          if (lineTrans && lineTrans.toLowerCase() !== line.toLowerCase()) {
-            setYoutubeLocalCache(line, lineTrans);
-          }
+          if (lineTrans && lineTrans.toLowerCase() !== line.toLowerCase()) setYoutubeLocalCache(line, lineTrans);
         });
       }
       const rawTrans = String(res.translations[res.translations.length - 1] || '').trim();
@@ -683,28 +929,16 @@ async function runYoutubeTranslationWorker(linesHint = []) {
     ytActiveDomRequests = Math.max(0, ytActiveDomRequests - 1);
     if (ytPendingText && ytPendingText !== targetText && config.enableYoutubeSubtitles && !ytTranslateTimer && ytActiveDomRequests < 2) {
       const nextWait = Math.max(40, ytLastRequestAt + 120 - Date.now(), ytCooldownUntil - Date.now());
-      ytTranslateTimer = setTimeout(() => {
-        ytTranslateTimer = null;
-        runYoutubeTranslationWorker();
-      }, nextWait);
+      ytTranslateTimer = setTimeout(() => { ytTranslateTimer = null; runYoutubeTranslationWorker(); }, nextWait);
     }
   }
 }
 
 function teardownYoutubeSubtitles(keepToggleBtn = false) {
-  if (ytRafId) {
-    cancelAnimationFrame(ytRafId);
-    ytRafId = null;
-  }
-  if (ytTranslateTimer) {
-    clearTimeout(ytTranslateTimer);
-    ytTranslateTimer = null;
-  }
+  if (ytRafId) { cancelAnimationFrame(ytRafId); ytRafId = null; }
+  if (ytTranslateTimer) { clearTimeout(ytTranslateTimer); ytTranslateTimer = null; }
   unbindYoutubeVideoEvents();
-  if (ytObserver) {
-    ytObserver.disconnect();
-    ytObserver = null;
-  }
+  if (ytObserver) { ytObserver.disconnect(); ytObserver = null; }
   ytObservedContainer = null;
   if (ytActivePlayer) ytActivePlayer.classList.remove('imt-yt-sub-active');
   if (ytSubBox && ytSubBox.isConnected) ytSubBox.remove();
@@ -758,10 +992,7 @@ function setupYoutubeSubtitleBoxAndObserver() {
   const captionContainer = player.querySelector('.ytp-caption-window-container');
   if (captionContainer) {
     if (ytObservedContainer !== captionContainer || !ytObserver) {
-      if (ytObserver) {
-        ytObserver.disconnect();
-        ytObserver = null;
-      }
+      if (ytObserver) { ytObserver.disconnect(); ytObserver = null; }
       ytObservedContainer = captionContainer;
       ytObserver = new MutationObserver((mutations) => {
         if (!config.enableYoutubeSubtitles) return;
@@ -770,11 +1001,7 @@ function setupYoutubeSubtitleBoxAndObserver() {
         }
         scheduleYoutubeCaptionSync();
       });
-      ytObserver.observe(captionContainer, {
-        childList: true,
-        subtree: true,
-        characterData: true
-      });
+      ytObserver.observe(captionContainer, { childList: true, subtree: true, characterData: true });
     }
   } else if (ytObserver) {
     ytObserver.disconnect();
@@ -807,15 +1034,54 @@ function handleYoutubeMainMessage(event) {
   ytTrack = parsed;
   ytTrackEpoch++;
   ytCooldownUntil = 0;
-  if (config.enableYoutubeSubtitles) {
-    syncYoutubeTrackDisplay();
-  }
+  if (config.enableYoutubeSubtitles) syncYoutubeTrackDisplay();
 }
 
-async function initYoutubeController() {
-  if (!isYouTubeHost()) return;
-  if (window !== window.top && !(window.location.pathname || '').startsWith('/embed/')) return;
+// =========================================================
+// 5. 內建瀏覽器內選字 → 觸發多口音 [譯][讀][讀][讀] 浮動列
+// =========================================================
+let webSelectionTimer = null;
+function initWebSelectionBridge() {
+  document.addEventListener('mouseup', (e) => {
+    if (e.button !== 0) return;
+    const target = e.target;
+    if (target && target.closest && target.closest('#imt-floating-ball, #movie_player, .html5-video-player, input, textarea, button, select')) {
+      return;
+    }
+    if (webSelectionTimer) clearTimeout(webSelectionTimer);
+    webSelectionTimer = setTimeout(() => {
+      try {
+        const sel = window.getSelection();
+        const text = (sel ? sel.toString() : '').trim();
+        if (text && text.length >= 2 && text.length <= 1500) {
+          ipcRenderer.send('kz:web-selection', {
+            text,
+            x: Math.round(e.screenX || 200),
+            y: Math.round(e.screenY || 200)
+          });
+        }
+      } catch (_) {}
+    }, 60);
+  }, true);
 
+  // Alt+A / Option+A 快捷切換全頁雙語翻譯
+  document.addEventListener('keydown', (e) => {
+    if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && (e.code === 'KeyA' || e.key === 'a' || e.key === 'A' || e.key === 'å' || e.key === 'Å')) {
+      const active = document.activeElement;
+      const isTyping = active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.isContentEditable);
+      if (!isTyping && window === window.top) {
+        e.preventDefault();
+        e.stopPropagation();
+        togglePageTranslation();
+      }
+    }
+  }, true);
+}
+
+// =========================================================
+// 6. 啟動初始化
+// =========================================================
+async function initBrowserController() {
   try {
     const initial = await ipcRenderer.invoke('kz:yt-get-config');
     if (initial && typeof initial === 'object') {
@@ -823,28 +1089,13 @@ async function initYoutubeController() {
     }
   } catch (_) {}
 
-  window.addEventListener('message', handleYoutubeMainMessage);
-  try {
-    window.postMessage({ source: 'KZ_YT_ISOLATED', type: 'REQUEST_BUFFERED_TIMEDTEXT' }, '*');
-  } catch (_) {}
+  applyPageDisplayStyle(config.pageDisplayStyle);
+  createFloatingBall();
+  initWebSelectionBridge();
+  checkAutoTranslateWhitelist();
 
-  window.addEventListener('yt-navigate-start', () => {
-    ytRequestSeq++;
-    ytTrackEpoch++;
-    ytTrack = null;
-    hideYoutubeSubtitleBox();
-  });
-
-  window.addEventListener('yt-navigate-finish', () => {
-    ytLastVideoKey = getYoutubeVideoKey();
-    ytRequestSeq++;
-    ytTrackEpoch++;
-    ytTrack = null;
-    hideYoutubeSubtitleBox();
-    try {
-      window.postMessage({ source: 'KZ_YT_ISOLATED', type: 'REQUEST_BUFFERED_TIMEDTEXT' }, '*');
-    } catch (_) {}
-    setupYoutubeSubtitleBoxAndObserver();
+  ipcRenderer.on('kz:web-toggle-translate', () => {
+    if (window === window.top) togglePageTranslation();
   });
 
   ipcRenderer.on('kz:yt-settings-updated', (_e, nextCfg) => {
@@ -852,22 +1103,57 @@ async function initYoutubeController() {
     const prevLang = config.userLang;
     const prevEngine = config.engine;
     config = { ...config, ...nextCfg };
+    applyPageDisplayStyle(config.pageDisplayStyle);
+    updateFloatingBallState();
     updatePlayerToggleButtonState();
+    checkAutoTranslateWhitelist();
     if (config.userLang !== prevLang || config.engine !== prevEngine) {
       clearYoutubeTranslationCache();
+      if (isPageTranslating) {
+        stopAndRestorePageTranslation();
+        startPageTranslation();
+      }
     }
-    setupYoutubeSubtitleBoxAndObserver();
+    if (isYouTubeHost()) {
+      setupYoutubeSubtitleBoxAndObserver();
+    }
   });
 
-  setupYoutubeSubtitleBoxAndObserver();
-  if (ytCheckInterval) clearInterval(ytCheckInterval);
-  ytCheckInterval = setInterval(setupYoutubeSubtitleBoxAndObserver, 1000);
+  if (isYouTubeHost() && (window === window.top || (window.location.pathname || '').startsWith('/embed/'))) {
+    window.addEventListener('message', handleYoutubeMainMessage);
+    try {
+      window.postMessage({ source: 'KZ_YT_ISOLATED', type: 'REQUEST_BUFFERED_TIMEDTEXT' }, '*');
+    } catch (_) {}
+
+    window.addEventListener('yt-navigate-start', () => {
+      ytRequestSeq++;
+      ytTrackEpoch++;
+      ytTrack = null;
+      hideYoutubeSubtitleBox();
+    });
+
+    window.addEventListener('yt-navigate-finish', () => {
+      ytLastVideoKey = getYoutubeVideoKey();
+      ytRequestSeq++;
+      ytTrackEpoch++;
+      ytTrack = null;
+      hideYoutubeSubtitleBox();
+      try {
+        window.postMessage({ source: 'KZ_YT_ISOLATED', type: 'REQUEST_BUFFERED_TIMEDTEXT' }, '*');
+      } catch (_) {}
+      setupYoutubeSubtitleBoxAndObserver();
+    });
+
+    setupYoutubeSubtitleBoxAndObserver();
+    if (ytCheckInterval) clearInterval(ytCheckInterval);
+    ytCheckInterval = setInterval(setupYoutubeSubtitleBoxAndObserver, 1000);
+  }
 }
 
 if (document.readyState === 'loading') {
   window.addEventListener('DOMContentLoaded', () => {
-    initYoutubeController();
+    initBrowserController();
   }, { once: true });
 } else {
-  initYoutubeController();
+  initBrowserController();
 }
