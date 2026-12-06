@@ -54,6 +54,10 @@
     cfgGmailUrl: document.getElementById('cfgGmailUrl'),
     testGmailBtn: document.getElementById('testGmailBtn'),
     saveAllConfigBtn: document.getElementById('saveAllConfigBtn'),
+    topbarYtBtn: document.getElementById('topbarYtBtn'),
+    ytUrlInput: document.getElementById('ytUrlInput'),
+    openYtPlayerBtn: document.getElementById('openYtPlayerBtn'),
+    cfgEnableYoutubeSubtitles: document.getElementById('cfgEnableYoutubeSubtitles'),
     toast: document.getElementById('toast')
   };
 
@@ -221,6 +225,9 @@
     el.cfgTtsRate.value = String(s.ttsRate || 0.95);
     el.cfgGmailSubject.value = s.gmailDraftSubject || '查詢';
     el.cfgGmailUrl.value = s.gmailWebAppUrl || '';
+    if (el.cfgEnableYoutubeSubtitles) {
+      el.cfgEnableYoutubeSubtitles.checked = s.enableYoutubeSubtitles !== false;
+    }
 
     document.querySelectorAll('.accent-chk').forEach((chk) => {
       chk.checked = (s.multiEnglishAccents || ['en-US']).includes(chk.value);
@@ -253,7 +260,8 @@
       ttsRate: Number(el.cfgTtsRate.value || 0.95),
       multiEnglishAccents: checkedAccents.length > 0 ? checkedAccents : ['en-US'],
       gmailDraftSubject: el.cfgGmailSubject.value.trim() || '查詢',
-      gmailWebAppUrl: el.cfgGmailUrl.value.trim()
+      gmailWebAppUrl: el.cfgGmailUrl.value.trim(),
+      enableYoutubeSubtitles: el.cfgEnableYoutubeSubtitles ? el.cfgEnableYoutubeSubtitles.checked : true
     };
   }
 
@@ -397,6 +405,24 @@
     });
     el.saveTriggerBtn.addEventListener('click', saveCurrentForm);
     el.saveAllConfigBtn.addEventListener('click', saveCurrentForm);
+    if (el.topbarYtBtn) {
+      el.topbarYtBtn.addEventListener('click', () => window.kzDesktop.openYoutubePlayer(''));
+    }
+    if (el.openYtPlayerBtn) {
+      el.openYtPlayerBtn.addEventListener('click', () => {
+        window.kzDesktop.openYoutubePlayer(el.ytUrlInput?.value || '');
+      });
+    }
+    if (el.ytUrlInput) {
+      el.ytUrlInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          window.kzDesktop.openYoutubePlayer(el.ytUrlInput.value || '');
+        }
+      });
+    }
+    if (el.cfgEnableYoutubeSubtitles) {
+      el.cfgEnableYoutubeSubtitles.addEventListener('change', saveCurrentForm);
+    }
     el.testGmailBtn.addEventListener('click', async () => {
       el.testGmailBtn.disabled = true;
       el.testGmailBtn.textContent = '寫入測試中...';

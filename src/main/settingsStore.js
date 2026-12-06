@@ -76,7 +76,9 @@ const DEFAULT_SETTINGS = {
   multiEnglishAccents: ['en-US'],
   // Gmail 草稿單字本同步設定
   gmailDraftSubject: '查詢',
-  gmailWebAppUrl: ''
+  gmailWebAppUrl: '',
+  // YouTube 雙語字幕播放器設定
+  enableYoutubeSubtitles: true
 };
 
 /**

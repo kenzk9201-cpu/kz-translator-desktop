@@ -268,7 +268,10 @@
         <button type="button" class="tab-btn" data-tab="config">語言・AI・語音設定</button>
       </nav>
 
-      <span class="status-pill" id="liveStatusPill">自動劃詞運行中</span>
+      <div style="display:flex;align-items:center;gap:8px;">
+        <button type="button" class="btn btn-sm" id="topbarYtBtn">🎬 YouTube 雙語</button>
+        <span class="status-pill" id="liveStatusPill">自動劃詞運行中</span>
+      </div>
     </div>
   </header>
 
@@ -335,6 +338,19 @@
           <button type="button" class="sample-chip" data-sample="Bonjour tout le monde">Bonjour（法文正常）</button>
         </div>
         <div id="testResultBox" style="margin-top:14px;"></div>
+      </div>
+
+      <!-- YouTube 雙語字幕播放器 -->
+      <div class="surface">
+        <h2>🎬 YouTube 雙語字幕播放器（內建 0ms 預先翻譯）</h2>
+        <p class="surface-desc">在獨立播放器開啟 YouTube 影片並自動將英文字幕（或其他語言字幕）轉成「原文＋繁體中文」雙語同步疊加，不依賴 Chrome 擴充功能，支援進度條預譯與播放器內「雙語」一鍵開關。</p>
+        <div class="test-row">
+          <input type="text" id="ytUrlInput" class="test-input" placeholder="貼上 YouTube 影片網址或 ID（留空則開啟 YouTube 首頁）...">
+          <button type="button" class="btn btn-primary" id="openYtPlayerBtn">🎬 開啟 YouTube 雙語播放器</button>
+        </div>
+        <div style="margin-top:10px;">
+          <label class="checkbox-row"><input type="checkbox" id="cfgEnableYoutubeSubtitles" checked>啟用 YouTube 雙語字幕疊加（0ms 時間軸預先翻譯）</label>
+        </div>
       </div>
     </section>
 

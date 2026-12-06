@@ -26,8 +26,16 @@ const {
   DEFAULT_SETTINGS,
   createStore
 } = require('../src/main/settingsStore');
-const { lookupText } = require('../src/main/translatorService');
+const { lookupText, translateSubtitleBatch } = require('../src/main/translatorService');
 const { synthesizeNaturalSpeech } = require('../src/main/ttsService');
+const {
+  isLangMatchingTarget,
+  parseYoutubeTimedtext,
+  findActiveCueIndex,
+  findNextCueIndex,
+  isRollingContinuation,
+  normalizeYoutubeUrl
+} = require('../src/shared/youtubeSubtitleParser');
 
 async function run() {
   let passed = 0;
@@ -41,13 +49,16 @@ async function run() {
   check('JS 語法檢查（main / preload / renderer / shared）', () => {
     const files = [
       'src/shared/morphemeEngine.js',
+      'src/shared/youtubeSubtitleParser.js',
       'src/main/settingsStore.js',
       'src/main/selectionWatcher.js',
       'src/main/mac-selection-watcher.js',
       'src/main/translatorService.js',
       'src/main/ttsService.js',
+      'src/main/youtubeWindow.js',
       'src/main/main.js',
       'src/preload/preload.js',
+      'src/preload/youtubePreload.js',
       'src/renderer/popover.js',
       'src/renderer/settings.js'
     ];
@@ -165,7 +176,42 @@ async function run() {
     const qLoaded = store.loadGmailQueueState();
     assert.strictEqual(qLoaded.queue.length, 1);
     assert.strictEqual(qLoaded.countMap['查詢'], 3);
+    // 測試 YouTube 雙語字幕預設值與持久化
+    assert.strictEqual(DEFAULT_SETTINGS.enableYoutubeSubtitles, true);
+    store.saveSettings({ enableYoutubeSubtitles: false });
+    assert.strictEqual(store.loadSettings().enableYoutubeSubtitles, false);
     fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  // 6b. 檢查 YouTube 字幕時間軸解析、二分搜尋與網址正規化
+  check('YouTube 字幕時間軸解析 (json3 / XML / 重疊修正 / 滾動合併 / 二分搜尋)', () => {
+    const json3Body = JSON.stringify({
+      events: [
+        { tStartMs: 0, dDurationMs: 5000, segs: [{ utf8: 'Hello everyone' }] },
+        { tStartMs: 2500, dDurationMs: 3000, segs: [{ utf8: 'welcome back to the channel today.' }] }
+      ]
+    });
+    const parsedJson = parseYoutubeTimedtext(json3Body, 'https://www.youtube.com/api/timedtext?v=dQw4w9WgXcQ&lang=en&fmt=json3', 'zh-TW');
+    assert.ok(parsedJson && parsedJson.cues.length === 2);
+    assert.strictEqual(parsedJson.videoId, 'dQw4w9WgXcQ');
+    assert.strictEqual(parsedJson.isSameAsUserLang, false);
+    assert.strictEqual(parsedJson.cues[0].endMs, 2500);
+    assert.strictEqual(findActiveCueIndex(parsedJson.cues, 1200), 0);
+    assert.strictEqual(findActiveCueIndex(parsedJson.cues, 3000), 1);
+    assert.strictEqual(findNextCueIndex(parsedJson.cues, 2600), 1);
+
+    const xmlBody = '<transcript><text start="0.5" dur="2.0">First &amp;amp; line</text><text start="3.0" dur="1.5">Second line</text></transcript>';
+    const parsedXml = parseYoutubeTimedtext(xmlBody, 'https://www.youtube.com/api/timedtext?v=abc12345678&lang=en', 'zh-TW');
+    assert.ok(parsedXml && parsedXml.cues.length === 2);
+    assert.strictEqual(parsedXml.cues[0].startMs, 500);
+
+    const zhTrack = parseYoutubeTimedtext(JSON.stringify({ events: [{ tStartMs: 0, dDurationMs: 2000, segs: [{ utf8: '這是中文原生字幕內容' }] }] }), 'https://www.youtube.com/api/timedtext?v=abc12345678&lang=zh-Hant&fmt=json3', 'zh-TW');
+    assert.strictEqual(zhTrack.isSameAsUserLang, true);
+    assert.strictEqual(isLangMatchingTarget('zh-TW', 'zh-TW'), true);
+    assert.strictEqual(isRollingContinuation('welcome back to the channel today we', 'today we are going to build'), true);
+    assert.strictEqual(normalizeYoutubeUrl(''), 'https://www.youtube.com/');
+    assert.strictEqual(normalizeYoutubeUrl('dQw4w9WgXcQ'), 'https://www.youtube.com/watch?v=dQw4w9WgXcQ');
+    assert.strictEqual(normalizeYoutubeUrl('https://youtu.be/dQw4w9WgXcQ?t=42'), 'https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=42');
   });
 
   // 7. 實際驗證翻譯服務條件分流（英文單字含雙語例句中文翻譯 vs 日文 vs 英文長句）
@@ -200,6 +246,20 @@ async function run() {
   assert.ok(voiceRes.audioDataUrl.length > 1000, '音訊資料長度應大於 1000 bytes');
   passed++;
   console.log(`[PASS] 實測自然人聲合成 -> engine=${voiceRes.engine}, voice=${voiceRes.voiceUsed}, dataUrlLen=${voiceRes.audioDataUrl.length}`);
+
+  // 8b. 實測 YouTube 字幕批次翻譯（5 句英文一次 POST 翻成繁體中文）
+  const subLines = [
+    'Welcome back to the channel everyone.',
+    'Today we are going to build something amazing.',
+    'Let me show you how this works in practice.',
+    'Pre-translating subtitles removes playback lag.',
+    'Thank you very much for watching this video.'
+  ];
+  const subTrans = await translateSubtitleBatch(subLines, DEFAULT_SETTINGS, { preferFastGoogle: true });
+  assert.strictEqual(subTrans.length, 5, '字幕批次翻譯必須回傳相同筆數');
+  assert.ok(subTrans.every((s) => typeof s === 'string' && s.trim().length > 0), '每句字幕翻譯結果皆不可為空');
+  passed++;
+  console.log(`[PASS] 實測 translateSubtitleBatch(5句) -> ${subTrans[0]} | ${subTrans[3]}`);
 
   console.log(`\nALL ${passed} TESTS PASSED!`);
 }

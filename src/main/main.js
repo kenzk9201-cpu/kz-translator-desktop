@@ -36,7 +36,8 @@ const {
   createStore
 } = require('./settingsStore');
 const { SelectionWatcher } = require('./selectionWatcher');
-const { lookupText, syncCardToGmailDraft } = require('./translatorService');
+const { lookupText, translateSubtitleBatch, syncCardToGmailDraft } = require('./translatorService');
+const { createYoutubeWindowManager } = require('./youtubeWindow');
 const {
   TTS_ENGINES,
   EDGE_VOICES_BY_LANG,
@@ -66,6 +67,7 @@ let settingsWindow = null;
 let triggerWindow = null;
 let popoverWindow = null;
 let ttsWindow = null;
+let youtubeManager = null;
 let watcher = null;
 let isQuitting = false;
 let isPopoverPinned = false;
@@ -470,6 +472,13 @@ function updateTrayMenu() {
 
   const menu = Menu.buildFromTemplate([
     { label: '開啟 KZ翻譯 主視窗／單字本', click: () => openSettingsWindow() },
+    { label: '🎬 開啟 YouTube 雙語字幕播放器', click: () => youtubeManager && youtubeManager.open() },
+    {
+      label: 'YouTube 雙語字幕疊加',
+      type: 'checkbox',
+      checked: settings.enableYoutubeSubtitles !== false,
+      click: () => updateAndBroadcastSettings({ enableYoutubeSubtitles: !(settings.enableYoutubeSubtitles !== false) })
+    },
     { type: 'separator' },
     ...macPermItems,
     { label: modeLabel, enabled: false },
@@ -521,6 +530,9 @@ function updateAndBroadcastSettings(patch) {
       registeredHotkey,
       hotkeyError
     });
+  }
+  if (youtubeManager) {
+    youtubeManager.notifySettingsUpdated(settings);
   }
   return settings;
 }
@@ -725,6 +737,35 @@ function setupIpcHandlers() {
   });
 
   ipcMain.on('kz:open-settings', () => openSettingsWindow());
+
+  ipcMain.handle('kz:open-youtube-player', (_e, url) => {
+    if (!youtubeManager) return { ok: false, error: 'YouTube 播放器尚未初始化' };
+    youtubeManager.open(url || '');
+    return { ok: true };
+  });
+
+  ipcMain.handle('kz:yt-get-config', () => ({
+    enableYoutubeSubtitles: settings.enableYoutubeSubtitles !== false,
+    userLang: settings.userLang || 'zh-TW',
+    engine: settings.engine || 'google'
+  }));
+
+  ipcMain.handle('kz:yt-toggle-enabled', (_e, enabled) => {
+    const saved = updateAndBroadcastSettings({ enableYoutubeSubtitles: Boolean(enabled) });
+    return { ok: true, enableYoutubeSubtitles: saved.enableYoutubeSubtitles !== false };
+  });
+
+  ipcMain.handle('kz:translate-subtitles', async (_e, payload) => {
+    try {
+      const texts = Array.isArray(payload?.texts) ? payload.texts : [];
+      const translations = await translateSubtitleBatch(texts, settings, {
+        preferFastGoogle: Boolean(payload?.preferFastGoogle)
+      });
+      return { ok: true, translations };
+    } catch (err) {
+      return { ok: false, error: err?.message || String(err) };
+    }
+  });
 }
 
 app.whenReady().then(() => {
@@ -737,6 +778,12 @@ app.whenReady().then(() => {
   if (gmailQueueState.queue.length > 0 && !isSmokeTest) {
     processGmailSyncQueue();
   }
+
+  youtubeManager = createYoutubeWindowManager({
+    getSettings: () => settings,
+    loadAppIcon,
+    preloadDir: path.join(__dirname, '..', 'preload')
+  });
 
   setupIpcHandlers();
   ensureTtsWindow();
@@ -756,7 +803,7 @@ app.whenReady().then(() => {
     onSelection: (info) => showTriggerNearCursor(info),
     onClickOutside: () => {
       const pt = screen.getCursorScreenPoint();
-      const insideOwnWin = [triggerWindow, popoverWindow, settingsWindow].some((win) => {
+      const insideOwnWin = [triggerWindow, popoverWindow, settingsWindow, youtubeManager?.getWindow()].some((win) => {
         if (!win || win.isDestroyed() || !win.isVisible()) return false;
         const b = win.getBounds();
         return pt.x >= b.x && pt.x <= b.x + b.width && pt.y >= b.y && pt.y <= b.y + b.height;

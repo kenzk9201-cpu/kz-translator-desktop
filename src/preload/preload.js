@@ -32,6 +32,7 @@ contextBridge.exposeInMainWorld('kzDesktop', {
   setPopoverPinned: (pinned) => ipcRenderer.send('kz:popover-pin', pinned),
   resizePopover: (height) => ipcRenderer.send('kz:popover-resize', height),
   openSettingsWindow: () => ipcRenderer.send('kz:open-settings'),
+  openYoutubePlayer: (url) => ipcRenderer.invoke('kz:open-youtube-player', url),
 
   // 事件訂閱
   onTriggerPayload: (cb) => ipcRenderer.on('kz:trigger-payload', (_e, data) => cb(data)),

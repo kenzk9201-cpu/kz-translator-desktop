@@ -13,6 +13,7 @@ const Morpheme = require('../shared/morphemeEngine');
 const { USER_LANGUAGES, LEARNING_LANGUAGES } = require('./settingsStore');
 
 const lookupCache = new Map();
+const subtitleCache = new Map();
 
 function getEffectiveGeminiModel(settings) {
   if (settings.geminiModel === '__custom__') {
@@ -84,10 +85,20 @@ async function fetchGoogleTranslate(text, targetLang, sourceLang = 'auto', light
   const tl = toGoogleLang(targetLang);
   const sl = sourceLang === 'auto' ? 'auto' : toGoogleLang(sourceLang);
   const dtParams = lightweight ? 'dt=t' : 'dt=t&dt=bd&dt=ex&dt=rm';
-  const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${encodeURIComponent(sl)}&tl=${encodeURIComponent(tl)}&${dtParams}&q=${encodeURIComponent(text)}`;
-  const res = await fetchWithTimeout(url, {}, 10000);
-  if (!res.ok) throw new Error(`Google 翻譯連線失敗 (${res.status})`);
-  return await res.json();
+  const clients = ['gtx', 'at', 'dict-chrome-ex'];
+  let lastErr = null;
+  for (const client of clients) {
+    const url = `https://translate.googleapis.com/translate_a/single?client=${client}&sl=${encodeURIComponent(sl)}&tl=${encodeURIComponent(tl)}&${dtParams}&q=${encodeURIComponent(text)}`;
+    try {
+      const res = await fetchWithTimeout(url, {}, 10000);
+      if (res.ok) return await res.json();
+      lastErr = new Error(`Google 翻譯連線失敗 (${res.status})`);
+      if (res.status !== 429 && res.status !== 403) break;
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  throw lastErr || new Error('Google 翻譯連線失敗');
 }
 
 async function translateBatchGoogle(texts, targetLang, settings = null) {
@@ -533,8 +544,218 @@ async function syncCardToGmailDraft(card, settings) {
   return { ...data, subject };
 }
 
+async function fetchGoogleTranslatePost(text, targetLang, forcePost = false) {
+  const cleanText = String(text || '');
+  const tl = toGoogleLang(targetLang);
+  const usePost = forcePost || cleanText.length > 500;
+  const clients = ['gtx', 'at', 'dict-chrome-ex'];
+  let lastErr = null;
+
+  for (const client of clients) {
+    try {
+      let res;
+      if (usePost) {
+        const postUrl = `https://translate.googleapis.com/translate_a/single?client=${client}&sl=auto&tl=${encodeURIComponent(tl)}&dt=t`;
+        res = await fetchWithTimeout(postUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
+          body: `q=${encodeURIComponent(cleanText)}`
+        }, 8000);
+      } else {
+        const getUrl = `https://translate.googleapis.com/translate_a/single?client=${client}&sl=auto&tl=${encodeURIComponent(tl)}&dt=t&q=${encodeURIComponent(cleanText)}`;
+        res = await fetchWithTimeout(getUrl, {}, 8000);
+      }
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data?.[0])) {
+          return data[0].map((s) => s?.[0] || '').join('');
+        }
+        lastErr = new Error('Google 翻譯回傳格式異常');
+      } else {
+        lastErr = new Error(`Google 翻譯連線失敗 (${res.status})`);
+        if (res.status !== 429 && res.status !== 403) break;
+      }
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  throw lastErr || new Error('Google 字幕翻譯失敗');
+}
+
+async function translateSubtitleBatchGoogle(texts, targetLang) {
+  if (!Array.isArray(texts) || texts.length === 0) return [];
+  if (texts.length === 1) {
+    const single = await fetchGoogleTranslatePost(texts[0], targetLang, false);
+    return [String(single || '').trim()];
+  }
+
+  const cleanLines = texts.map((t) => String(t || '').replace(/\r?\n+/g, ' ').trim());
+  const combined = cleanLines.join('\n');
+  try {
+    const combinedTranslated = await fetchGoogleTranslatePost(combined, targetLang, true);
+    const parts = combinedTranslated.split(/\r?\n/).map((p) => p.trim());
+    if (parts.length === cleanLines.length) {
+      return parts;
+    }
+  } catch (_) {}
+
+  if (cleanLines.length > 4) {
+    const mid = Math.ceil(cleanLines.length / 2);
+    const [firstHalf, secondHalf] = await Promise.all([
+      translateSubtitleBatchGoogle(cleanLines.slice(0, mid), targetLang),
+      translateSubtitleBatchGoogle(cleanLines.slice(mid), targetLang)
+    ]);
+    return [...firstHalf, ...secondHalf];
+  }
+
+  return Promise.all(
+    cleanLines.map(async (t) => {
+      try {
+        const out = await fetchGoogleTranslatePost(t, targetLang, false);
+        return String(out || '').trim();
+      } catch (_) {
+        return '';
+      }
+    })
+  );
+}
+
+function parseJsonArrayResponse(rawText, expectedLength) {
+  let cleaned = String(rawText || '').trim();
+  cleaned = cleaned.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+  try {
+    const parsed = JSON.parse(cleaned);
+    if (Array.isArray(parsed)) {
+      return parsed.map((item) => (typeof item === 'string' ? item : String(item ?? '')));
+    }
+    if (parsed && typeof parsed === 'object') {
+      const firstArr = Object.values(parsed).find((v) => Array.isArray(v));
+      if (firstArr) return firstArr.map((item) => String(item ?? ''));
+    }
+  } catch (_) {
+    const start = cleaned.indexOf('[');
+    const end = cleaned.lastIndexOf(']');
+    if (start !== -1 && end > start) {
+      try {
+        const sub = JSON.parse(cleaned.slice(start, end + 1));
+        if (Array.isArray(sub)) return sub.map((item) => String(item ?? ''));
+      } catch (_) {}
+    }
+  }
+  if (expectedLength === 1 && cleaned) return [cleaned];
+  throw new Error('AI 字幕批次回傳格式無法解析');
+}
+
+async function translateSubtitleBatchAI(texts, targetLang, settings) {
+  const targetName = getLangDisplayName(targetLang);
+  const prompt = `請將以下 JSON 字串陣列中的影片字幕逐句翻譯為自然流暢的「${targetName} (${targetLang})」。必須嚴格回傳完全相同長度的 JSON 字串陣列（Array of strings，長度為 ${texts.length}），不要加 Markdown 或任何解釋：`;
+
+  if (settings.engine === 'gemini' && (settings.geminiApiKey || '').trim()) {
+    const apiKey = settings.geminiApiKey.trim();
+    const model = getEffectiveGeminiModel(settings);
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const res = await fetchWithTimeout(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: prompt }] },
+        contents: [{ role: 'user', parts: [{ text: JSON.stringify(texts) }] }],
+        generationConfig: { temperature: 0.2, responseMimeType: 'application/json' }
+      })
+    }, 15000);
+    if (!res.ok) throw new Error(`Gemini API 錯誤 (${res.status})`);
+    const data = await res.json();
+    const raw = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+    const arr = parseJsonArrayResponse(raw, texts.length);
+    if (arr.length === texts.length) return arr;
+    throw new Error('Gemini 字幕回傳筆數不符');
+  }
+
+  if (settings.engine === 'openai' && ((settings.openaiApiKey || '').trim() || !(settings.openaiBaseUrl || '').includes('api.openai.com'))) {
+    const apiKey = (settings.openaiApiKey || '').trim();
+    const baseUrl = (settings.openaiBaseUrl || 'https://api.openai.com/v1').trim().replace(/\/+$/, '');
+    const model = getEffectiveOpenAIModel(settings);
+    const headers = { 'Content-Type': 'application/json' };
+    if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
+
+    const res = await fetchWithTimeout(`${baseUrl}/chat/completions`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        model,
+        temperature: 0.2,
+        messages: [
+          { role: 'system', content: prompt },
+          { role: 'user', content: JSON.stringify(texts) }
+        ]
+      })
+    }, 15000);
+    if (!res.ok) throw new Error(`OpenAI API 錯誤 (${res.status})`);
+    const data = await res.json();
+    const raw = data?.choices?.[0]?.message?.content || '';
+    const arr = parseJsonArrayResponse(raw, texts.length);
+    if (arr.length === texts.length) return arr;
+    throw new Error('OpenAI 字幕回傳筆數不符');
+  }
+
+  throw new Error('AI 引擎未設定金鑰');
+}
+
+async function translateSubtitleBatch(texts, settings, options = {}) {
+  const list = Array.isArray(texts) ? texts : [];
+  if (list.length === 0) return [];
+
+  const tl = settings?.userLang || 'zh-TW';
+  const requestedEngine = options?.preferFastGoogle ? 'google' : (settings?.engine || 'google');
+  const results = new Array(list.length).fill('');
+  const uncachedIndices = [];
+  const uncachedTexts = [];
+
+  list.forEach((raw, idx) => {
+    const trimmed = String(raw || '').trim();
+    if (!trimmed) return;
+    const key = `SUB:${requestedEngine}:${tl}:${trimmed}`;
+    if (subtitleCache.has(key)) {
+      results[idx] = subtitleCache.get(key);
+    } else {
+      uncachedIndices.push(idx);
+      uncachedTexts.push(trimmed);
+    }
+  });
+
+  if (uncachedTexts.length === 0) return results;
+
+  let usedEngine = requestedEngine;
+  let translated = [];
+  if (requestedEngine === 'google') {
+    translated = await translateSubtitleBatchGoogle(uncachedTexts, tl);
+  } else {
+    try {
+      translated = await translateSubtitleBatchAI(uncachedTexts, tl, settings);
+    } catch (_) {
+      usedEngine = 'google';
+      translated = await translateSubtitleBatchGoogle(uncachedTexts, tl);
+    }
+  }
+
+  uncachedIndices.forEach((origIdx, i) => {
+    const trans = String(translated[i] || '').trim();
+    results[origIdx] = trans;
+    if (trans) {
+      const key = `SUB:${usedEngine}:${tl}:${uncachedTexts[i]}`;
+      if (subtitleCache.size >= 3000) {
+        subtitleCache.delete(subtitleCache.keys().next().value);
+      }
+      subtitleCache.set(key, trans);
+    }
+  });
+
+  return results;
+}
+
 module.exports = {
   lookupText,
+  translateSubtitleBatch,
   syncCardToGmailDraft,
   getEffectiveGeminiModel,
   getEffectiveOpenAIModel,
