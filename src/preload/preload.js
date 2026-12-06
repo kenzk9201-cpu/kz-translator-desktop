@@ -26,6 +26,7 @@ contextBridge.exposeInMainWorld('kzDesktop', {
   // 浮動 [譯][讀] 觸發鈕操作
   triggerTranslate: () => ipcRenderer.send('kz:trigger-translate'),
   triggerSpeak: (lang) => ipcRenderer.send('kz:trigger-speak', lang || ''),
+  dismissTrigger: () => ipcRenderer.send('kz:trigger-dismiss'),
 
   // 翻譯氣泡視窗控制
   closePopover: () => ipcRenderer.send('kz:popover-close'),

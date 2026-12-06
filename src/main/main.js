@@ -761,7 +761,8 @@ function setupIpcHandlers() {
   });
 
   ipcMain.on('kz:trigger-speak', (_e, accentLang) => {
-    hideTriggerWindow();
+    // 按下 [讀] 先不隱藏觸發列，方便使用者連續點擊不同口音 [讀] 比較發音；
+    // 直到按下 [譯] 或點擊其他非 [讀] 的位置才隱藏。
     if (pendingSelection.text) {
       dispatchLocalSpeak({
         text: pendingSelection.text,
@@ -769,6 +770,14 @@ function setupIpcHandlers() {
         lang: accentLang || ''
       });
     }
+  });
+
+  ipcMain.on('kz:trigger-dismiss', () => {
+    hideTriggerWindow();
+  });
+
+  ipcMain.on('kz:web-dismiss-trigger', () => {
+    hideTriggerWindow();
   });
 
   ipcMain.on('kz:popover-close', () => {
@@ -803,22 +812,26 @@ function setupIpcHandlers() {
   });
 
   ipcMain.handle('kz:browser-create-tab', (_e, url) => {
+    hideTriggerWindow();
     if (!youtubeManager) return { ok: false };
     const tabId = youtubeManager.createTab(url || '', true);
     return { ok: true, tabId };
   });
 
   ipcMain.handle('kz:browser-switch-tab', (_e, tabId) => {
+    hideTriggerWindow();
     if (!youtubeManager) return { ok: false };
     return { ok: youtubeManager.switchTab(Number(tabId)) };
   });
 
   ipcMain.handle('kz:browser-close-tab', (_e, tabId) => {
+    hideTriggerWindow();
     if (!youtubeManager) return { ok: false };
     return { ok: youtubeManager.closeTab(Number(tabId)) };
   });
 
   ipcMain.handle('kz:browser-navigate', (_e, input) => {
+    hideTriggerWindow();
     if (!youtubeManager) return { ok: false };
     return { ok: youtubeManager.navigateActiveTab(input || '') };
   });
@@ -948,15 +961,20 @@ app.whenReady().then(() => {
       }
     },
     onSelection: (info) => showTriggerNearCursor(info),
-    onClickOutside: () => {
+    onClickOutside: (info) => {
       const pt = screen.getCursorScreenPoint();
-      const insideOwnWin = [triggerWindow, popoverWindow, settingsWindow, youtubeManager?.getWindow()].some((win) => {
+      const isInsideWin = (win) => {
         if (!win || win.isDestroyed() || !win.isVisible()) return false;
         const b = win.getBounds();
         return pt.x >= b.x && pt.x <= b.x + b.width && pt.y >= b.y && pt.y <= b.y + b.height;
-      });
+      };
+      // 點擊非觸發列（非 [讀]／[譯] 區塊）的任何位置，立即隱藏 [譯][讀][讀][讀]
+      if (!isInsideWin(triggerWindow)) {
+        hideTriggerWindow();
+      }
+      if (info?.isOwn) return;
+      const insideOwnWin = [triggerWindow, popoverWindow, settingsWindow, youtubeManager?.getWindow()].some(isInsideWin);
       if (insideOwnWin) return;
-      hideTriggerWindow();
       if (!isPopoverPinned && popoverWindow && !popoverWindow.isDestroyed() && popoverWindow.isVisible()) {
         popoverWindow.hide();
       }

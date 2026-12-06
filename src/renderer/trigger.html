@@ -88,6 +88,10 @@
       border-color: #7DD3FC;
       color: #082F49;
     }
+    .pill-btn.is-speaking {
+      box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.75);
+      transform: scale(0.95);
+    }
     .divider {
       width: 1px;
       height: 16px;
@@ -121,15 +125,27 @@
         btn.textContent = item.label || '讀';
         btn.title = item.title || '朗讀選取文字';
         btn.dataset.lang = item.lang || '';
-        btn.addEventListener('click', () => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          readWrap.querySelectorAll('.pill-btn.is-speaking').forEach((n) => n.classList.remove('is-speaking'));
+          btn.classList.add('is-speaking');
+          setTimeout(() => btn.classList.remove('is-speaking'), 420);
           window.kzDesktop.triggerSpeak(btn.dataset.lang || '');
         });
         readWrap.appendChild(btn);
       }
     }
 
-    document.getElementById('btnTranslate').addEventListener('click', () => {
+    document.getElementById('btnTranslate').addEventListener('click', (e) => {
+      e.stopPropagation();
       window.kzDesktop.triggerTranslate();
+    });
+
+    // 點擊觸發列上非 [讀]／[譯] 按鈕區域也自動隱藏
+    document.addEventListener('click', (e) => {
+      if (!e.target.closest('button')) {
+        window.kzDesktop.dismissTrigger();
+      }
     });
 
     // 初始預設按鈕事件

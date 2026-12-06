@@ -221,8 +221,8 @@ class SelectionWatcher {
     }
 
     if (msg.type === 'click_outside') {
-      if (this.handlers.isOwnPid && this.handlers.isOwnPid(msg.pid)) return;
-      this.handlers.onClickOutside?.({ x: msg.x, y: msg.y, pid: msg.pid });
+      const isOwn = Boolean(this.handlers.isOwnPid && this.handlers.isOwnPid(msg.pid));
+      this.handlers.onClickOutside?.({ x: msg.x, y: msg.y, pid: msg.pid, isOwn });
       return;
     }
 
@@ -234,8 +234,11 @@ class SelectionWatcher {
       // 略等 55~80ms 讓 Chrome / Edge / Word / PDF / LINE 及觸控板三指拖移完成反白選取提交後再取字
       const dipPt = screen.getCursorScreenPoint();
       const settleMs = process.platform === 'darwin' ? 80 : 55;
-      setTimeout(() => {
-        this.captureSelectedTextAt(dipPt.x, dipPt.y, false);
+      setTimeout(async () => {
+        const captured = await this.captureSelectedTextAt(dipPt.x, dipPt.y, false);
+        if (!captured) {
+          this.handlers.onClickOutside?.({ x: dipPt.x, y: dipPt.y, pid: msg.pid, isOwn: false });
+        }
       }, settleMs);
     }
   }

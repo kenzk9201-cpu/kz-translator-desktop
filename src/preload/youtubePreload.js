@@ -1058,6 +1058,11 @@ function handleYoutubeMainMessage(event) {
 // =========================================================
 let webSelectionTimer = null;
 function initWebSelectionBridge() {
+  // 在內建瀏覽器網頁內按下滑鼠（準備點其他位置或重新選字）即先隱藏既有 [譯][讀] 觸發列
+  document.addEventListener('mousedown', () => {
+    ipcRenderer.send('kz:web-dismiss-trigger');
+  }, true);
+
   document.addEventListener('mouseup', (e) => {
     if (e.button !== 0) return;
     const target = e.target;

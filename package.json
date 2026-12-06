@@ -1,6 +1,6 @@
 {
   "name": "kz-translator-desktop",
-  "version": "1.3.0",
+  "version": "1.3.1",
   "description": "KZ翻譯 桌面常駐版：任意軟體選字自動跳出 [譯][讀]，英文單字顯示字首紅／字根藍／字尾綠記憶卡，其他語言正常翻譯並支援 Google 地端自然語音發音。",
   "main": "src/main/main.js",
   "author": "kenzk9201-cpu",
