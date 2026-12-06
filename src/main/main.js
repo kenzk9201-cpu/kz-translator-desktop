@@ -797,6 +797,71 @@ function setupIpcHandlers() {
     return { ok: true };
   });
 
+  ipcMain.handle('kz:browser-get-state', () => {
+    if (!youtubeManager) return null;
+    return youtubeManager.getState();
+  });
+
+  ipcMain.handle('kz:browser-create-tab', (_e, url) => {
+    if (!youtubeManager) return { ok: false };
+    const tabId = youtubeManager.createTab(url || '', true);
+    return { ok: true, tabId };
+  });
+
+  ipcMain.handle('kz:browser-switch-tab', (_e, tabId) => {
+    if (!youtubeManager) return { ok: false };
+    return { ok: youtubeManager.switchTab(Number(tabId)) };
+  });
+
+  ipcMain.handle('kz:browser-close-tab', (_e, tabId) => {
+    if (!youtubeManager) return { ok: false };
+    return { ok: youtubeManager.closeTab(Number(tabId)) };
+  });
+
+  ipcMain.handle('kz:browser-navigate', (_e, input) => {
+    if (!youtubeManager) return { ok: false };
+    return { ok: youtubeManager.navigateActiveTab(input || '') };
+  });
+
+  ipcMain.handle('kz:browser-go-back', () => {
+    if (!youtubeManager) return { ok: false };
+    return { ok: youtubeManager.goBack() };
+  });
+
+  ipcMain.handle('kz:browser-go-forward', () => {
+    if (!youtubeManager) return { ok: false };
+    return { ok: youtubeManager.goForward() };
+  });
+
+  ipcMain.handle('kz:browser-reload', () => {
+    if (!youtubeManager) return { ok: false };
+    return { ok: youtubeManager.reloadActiveTab() };
+  });
+
+  ipcMain.handle('kz:browser-toggle-translate', () => {
+    if (!youtubeManager) return { ok: false };
+    return { ok: youtubeManager.toggleActiveTabTranslate() };
+  });
+
+  ipcMain.handle('kz:browser-toggle-whitelist', () => {
+    if (!youtubeManager) return { ok: false };
+    return { ok: youtubeManager.toggleActiveTabWhitelist() };
+  });
+
+  ipcMain.handle('kz:browser-set-style', (_e, style) => {
+    const valid = ['normal', 'dashed', 'highlight', 'mask'];
+    const nextStyle = valid.includes(style) ? style : 'normal';
+    const saved = updateAndBroadcastSettings({ pageDisplayStyle: nextStyle });
+    return { ok: true, pageDisplayStyle: saved.pageDisplayStyle };
+  });
+
+  ipcMain.handle('kz:browser-toggle-yt-sub', () => {
+    const saved = updateAndBroadcastSettings({
+      enableYoutubeSubtitles: !(settings.enableYoutubeSubtitles !== false)
+    });
+    return { ok: true, enableYoutubeSubtitles: saved.enableYoutubeSubtitles !== false };
+  });
+
   ipcMain.handle('kz:yt-get-config', () => ({
     enableYoutubeSubtitles: settings.enableYoutubeSubtitles !== false,
     showFloatBall: settings.showFloatBall !== false,
@@ -863,7 +928,8 @@ app.whenReady().then(() => {
     updateSettings: updateAndBroadcastSettings,
     toggleDomainWhitelist: toggleDomainWhitelistInSettings,
     loadAppIcon,
-    preloadDir: path.join(__dirname, '..', 'preload')
+    preloadDir: path.join(__dirname, '..', 'preload'),
+    rendererDir: RENDERER_DIR
   });
 
   setupIpcHandlers();

@@ -8,7 +8,7 @@
 
 'use strict';
 
-const { ipcRenderer, webFrame } = require('electron');
+const { contextBridge, ipcRenderer, webFrame } = require('electron');
 const {
   isLangMatchingTarget,
   isTextAlreadyTargetLang,
@@ -18,6 +18,22 @@ const {
   isRollingContinuation,
   isHostInDomainWhitelist
 } = require('../shared/youtubeSubtitleParser');
+
+// 若目前載入的是內建空白搜尋分頁 (newtab.html)，僅暴露瀏覽器導覽橋接，不注入懸浮球與網頁翻譯
+const IS_INTERNAL_NEW_TAB =
+  window.location.protocol === 'file:' &&
+  String(window.location.pathname || '').replace(/\\/g, '/').endsWith('/newtab.html');
+
+if (IS_INTERNAL_NEW_TAB) {
+  contextBridge.exposeInMainWorld('kzBrowser', {
+    getState: () => ipcRenderer.invoke('kz:browser-get-state'),
+    createTab: (url) => ipcRenderer.invoke('kz:browser-create-tab', url || ''),
+    switchTab: (tabId) => ipcRenderer.invoke('kz:browser-switch-tab', tabId),
+    closeTab: (tabId) => ipcRenderer.invoke('kz:browser-close-tab', tabId),
+    navigate: (input) => ipcRenderer.invoke('kz:browser-navigate', input || ''),
+    onStateUpdated: (cb) => ipcRenderer.on('kz:browser-state-updated', (_e, data) => cb(data))
+  });
+}
 
 // =========================================================
 // 1. MAIN world 被動攔截 YouTube /api/timedtext（僅在 youtube.com 注入）
@@ -1150,10 +1166,15 @@ async function initBrowserController() {
   }
 }
 
-if (document.readyState === 'loading') {
-  window.addEventListener('DOMContentLoaded', () => {
+const IS_HTTP_PAGE =
+  window.location.protocol === 'http:' || window.location.protocol === 'https:';
+
+if (!IS_INTERNAL_NEW_TAB && IS_HTTP_PAGE) {
+  if (document.readyState === 'loading') {
+    window.addEventListener('DOMContentLoaded', () => {
+      initBrowserController();
+    }, { once: true });
+  } else {
     initBrowserController();
-  }, { once: true });
-} else {
-  initBrowserController();
+  }
 }

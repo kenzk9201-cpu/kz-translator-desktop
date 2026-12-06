@@ -319,6 +319,31 @@ function normalizeBrowserUrl(rawInput) {
   return 'https://www.youtube.com/';
 }
 
+function normalizeBrowserInput(rawInput) {
+  const raw = String(rawInput || '').trim();
+  if (!raw) return '';
+
+  if (/^https?:\/\//i.test(raw)) {
+    return normalizeBrowserUrl(raw);
+  }
+
+  if (/^[a-zA-Z0-9_-]{11}$/.test(raw) && !raw.includes('.')) {
+    return `https://www.youtube.com/watch?v=${raw}`;
+  }
+
+  // 判斷是否像網域／網址（不含空白且含點號或 localhost）
+  const looksLikeHost = !/\s/.test(raw) && (
+    /^localhost(:\d+)?(\/|$)/i.test(raw) ||
+    /^[a-zA-Z0-9-]+(\.[a-zA-Z0-9-]+)+(:\d+)?(\/.*)?$/.test(raw)
+  );
+  if (looksLikeHost) {
+    return normalizeBrowserUrl(raw);
+  }
+
+  // 其餘關鍵字直接交由 Google 搜尋
+  return `https://www.google.com/search?q=${encodeURIComponent(raw)}`;
+}
+
 module.exports = {
   normalizeLangForMatch,
   isLangMatchingTarget,
@@ -331,5 +356,6 @@ module.exports = {
   normalizeYoutubeUrl,
   parseDomainWhitelist,
   isHostInDomainWhitelist,
-  normalizeBrowserUrl
+  normalizeBrowserUrl,
+  normalizeBrowserInput
 };

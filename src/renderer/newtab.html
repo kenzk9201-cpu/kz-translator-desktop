@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8">
+  <title>搜尋網頁或輸入網址</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      background: #0f172a;
+      color: #f8fafc;
+      font-family: system-ui, -apple-system, "PingFang TC", "Microsoft JhengHei", sans-serif;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .wrap {
+      width: 100%;
+      max-width: 660px;
+      padding: 28px 24px 60px;
+      text-align: center;
+    }
+    .logo {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 24px;
+      font-weight: 800;
+      margin-bottom: 8px;
+    }
+    .tri {
+      display: inline-flex;
+      border-radius: 6px;
+      overflow: hidden;
+      font-size: 16px;
+    }
+    .tri span {
+      padding: 3px 7px;
+      color: #fff;
+    }
+    .sub {
+      color: #94a3b8;
+      font-size: 13.5px;
+      margin-bottom: 24px;
+    }
+    .search-box {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 22px;
+    }
+    .search-input {
+      flex: 1;
+      height: 46px;
+      padding: 0 16px;
+      border-radius: 12px;
+      border: 1.5px solid #334155;
+      background: #1e293b;
+      color: #f8fafc;
+      font-size: 15px;
+      outline: none;
+    }
+    .search-input:focus {
+      border-color: #6366f1;
+    }
+    .go-btn {
+      height: 46px;
+      padding: 0 20px;
+      border: none;
+      border-radius: 12px;
+      background: linear-gradient(135deg, #6366f1, #4f46e5);
+      color: #fff;
+      font-size: 14.5px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .go-btn:hover { opacity: 0.92; }
+    .section-title {
+      font-size: 12px;
+      color: #64748b;
+      text-align: left;
+      margin: 14px 0 8px;
+      font-weight: 600;
+    }
+    .chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .chip {
+      padding: 7px 13px;
+      border-radius: 999px;
+      border: 1px solid #334155;
+      background: #1e293b;
+      color: #e2e8f0;
+      font-size: 13px;
+      cursor: pointer;
+      transition: background 120ms ease, border-color 120ms ease;
+    }
+    .chip:hover {
+      background: #334155;
+      border-color: #6366f1;
+      color: #ffffff;
+    }
+    .chip.wl {
+      border-color: rgba(16, 185, 129, 0.5);
+      color: #6ee7b7;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="logo">
+      <span class="tri">
+        <span style="background:#C8151B;">K</span>
+        <span style="background:#069EDF;">Z</span>
+        <span style="background:#2CA637;">譯</span>
+      </span>
+      <span>雙語網頁瀏覽器</span>
+    </div>
+    <p class="sub">輸入關鍵字進行 Google 搜尋，或貼上任意網址前往並一鍵雙語翻譯（白名單網域會自動翻譯）</p>
+
+    <div class="search-box">
+      <input type="text" id="qInput" class="search-input" autofocus placeholder="搜尋要翻譯的網頁關鍵字，或貼上網址（例如 bbc.com/news）...">
+      <button type="button" id="goBtn" class="go-btn">搜尋／前往</button>
+    </div>
+
+    <div class="section-title">常用網站快捷入口</div>
+    <div class="chips" id="quickChips">
+      <button type="button" class="chip" data-url="https://www.youtube.com/">🎬 YouTube</button>
+      <button type="button" class="chip" data-url="https://www.bbc.com/news">📰 BBC News</button>
+      <button type="button" class="chip" data-url="https://news.ycombinator.com/">🧡 Hacker News</button>
+      <button type="button" class="chip" data-url="https://github.com/">💻 GitHub</button>
+      <button type="button" class="chip" data-url="https://www.reddit.com/">🤖 Reddit</button>
+      <button type="button" class="chip" data-url="https://en.wikipedia.org/">📖 Wikipedia</button>
+    </div>
+
+    <div id="wlSection" style="display:none;">
+      <div class="section-title">✅ 您的自動翻譯白名單網域（點擊直接開啟並自動雙語翻譯）</div>
+      <div class="chips" id="wlChips"></div>
+    </div>
+  </div>
+
+  <script>
+    const qInput = document.getElementById('qInput');
+    const goBtn = document.getElementById('goBtn');
+    const wlSection = document.getElementById('wlSection');
+    const wlChips = document.getElementById('wlChips');
+
+    function submitQuery() {
+      const val = qInput.value.trim();
+      if (!val) return;
+      window.kzBrowser.navigate(val);
+    }
+
+    goBtn.addEventListener('click', submitQuery);
+    qInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') submitQuery();
+    });
+
+    document.querySelectorAll('#quickChips .chip').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        window.kzBrowser.navigate(btn.dataset.url || '');
+      });
+    });
+
+    function renderWhitelist(state) {
+      const domains = Array.isArray(state?.whitelistDomains) ? state.whitelistDomains : [];
+      if (domains.length === 0) {
+        wlSection.style.display = 'none';
+        return;
+      }
+      wlSection.style.display = 'block';
+      wlChips.innerHTML = '';
+      for (const d of domains) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'chip wl';
+        b.textContent = `🌐 ${d}`;
+        b.addEventListener('click', () => window.kzBrowser.navigate(`https://${d}`));
+        wlChips.appendChild(b);
+      }
+    }
+
+    if (window.kzBrowser) {
+      window.kzBrowser.getState().then(renderWhitelist);
+      window.kzBrowser.onStateUpdated(renderWhitelist);
+    }
+  </script>
+</body>
+</html>

@@ -1,0 +1,313 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8">
+  <title>KZ翻譯 — 雙語網頁 ＆ YouTube 播放器</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #0f172a;
+      color: #f8fafc;
+      font-family: system-ui, -apple-system, "PingFang TC", "Microsoft JhengHei", sans-serif;
+      user-select: none;
+    }
+    .chrome-top {
+      width: 100%;
+      height: 82px;
+      display: flex;
+      flex-direction: column;
+      background: #0f172a;
+      border-bottom: 1px solid #1e293b;
+    }
+    /* 分頁列 (38px) */
+    .tab-strip {
+      height: 38px;
+      display: flex;
+      align-items: flex-end;
+      gap: 4px;
+      padding: 4px 8px 0;
+      background: #0b1120;
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+    .tab-strip::-webkit-scrollbar { display: none; }
+    .tab-item {
+      height: 32px;
+      min-width: 110px;
+      max-width: 220px;
+      padding: 0 8px 0 11px;
+      border-radius: 8px 8px 0 0;
+      background: #162033;
+      color: #94a3b8;
+      border: 1px solid transparent;
+      border-bottom: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      cursor: pointer;
+      font-size: 12.5px;
+      flex-shrink: 0;
+      transition: background 120ms ease, color 120ms ease;
+    }
+    .tab-item:hover {
+      background: #1e293b;
+      color: #e2e8f0;
+    }
+    .tab-item.is-active {
+      background: #1e293b;
+      color: #ffffff;
+      border-color: #334155;
+      font-weight: 600;
+    }
+    .tab-title {
+      flex: 1;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      text-align: left;
+    }
+    .tab-close {
+      width: 18px;
+      height: 18px;
+      border: none;
+      border-radius: 4px;
+      background: transparent;
+      color: #94a3b8;
+      font-size: 12px;
+      line-height: 1;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .tab-close:hover {
+      background: rgba(248, 113, 113, 0.25);
+      color: #fca5a5;
+    }
+    .tab-add-btn {
+      width: 28px;
+      height: 28px;
+      margin-bottom: 3px;
+      border: 1px solid #334155;
+      border-radius: 6px;
+      background: #162033;
+      color: #cbd5e1;
+      font-size: 16px;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .tab-add-btn:hover {
+      background: #334155;
+      color: #ffffff;
+    }
+
+    /* 導覽與網址工具列 (44px) */
+    .nav-bar {
+      height: 44px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 0 10px;
+      background: #1e293b;
+    }
+    .nav-btn {
+      height: 28px;
+      min-width: 28px;
+      padding: 0 8px;
+      border: 1px solid #334155;
+      border-radius: 6px;
+      background: #0f172a;
+      color: #cbd5e1;
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .nav-btn:hover:not(:disabled) {
+      background: #334155;
+      color: #ffffff;
+    }
+    .nav-btn:disabled {
+      opacity: 0.4;
+      cursor: default;
+    }
+    .nav-btn.is-on {
+      background: rgba(16, 185, 129, 0.2);
+      border-color: #10b981;
+      color: #6ee7b7;
+    }
+    .nav-btn.is-yt-on {
+      background: rgba(250, 204, 21, 0.16);
+      border-color: #eab308;
+      color: #fde047;
+    }
+    .url-input {
+      flex: 1;
+      min-width: 140px;
+      height: 30px;
+      padding: 0 12px;
+      border: 1px solid #334155;
+      border-radius: 999px;
+      background: #0f172a;
+      color: #f8fafc;
+      font-size: 13px;
+      outline: none;
+      user-select: text;
+    }
+    .url-input:focus {
+      border-color: #6366f1;
+    }
+    .style-select {
+      height: 28px;
+      padding: 0 8px;
+      border: 1px solid #334155;
+      border-radius: 6px;
+      background: #0f172a;
+      color: #cbd5e1;
+      font-size: 12px;
+      outline: none;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+  </style>
+</head>
+<body>
+  <div class="chrome-top">
+    <div class="tab-strip" id="tabStrip">
+      <button type="button" class="tab-add-btn" id="addTabBtn" title="新增空白搜尋分頁 (Cmd/Ctrl+T)">+</button>
+    </div>
+    <div class="nav-bar">
+      <button type="button" class="nav-btn" id="backBtn" title="上一頁">←</button>
+      <button type="button" class="nav-btn" id="fwdBtn" title="下一頁">→</button>
+      <button type="button" class="nav-btn" id="reloadBtn" title="重新整理">↻</button>
+      <button type="button" class="nav-btn" id="homeBtn" title="新增空白搜尋頁">🏠</button>
+      <input type="text" class="url-input" id="urlInput" placeholder="輸入搜尋關鍵字或貼上網址（按 Enter 前往）...">
+      <button type="button" class="nav-btn" id="translateBtn" title="切換目前網頁雙語翻譯／還原原文 (Alt+A)">譯 雙語</button>
+      <button type="button" class="nav-btn" id="whitelistBtn" title="將目前網域加入／移除自動翻譯白名單">☆ 白名單</button>
+      <select class="style-select" id="styleSelect" title="切換網頁雙語顯示樣式">
+        <option value="normal">紫色側邊線</option>
+        <option value="dashed">虛線底線</option>
+        <option value="highlight">黃色螢光筆</option>
+        <option value="mask">模糊遮罩</option>
+      </select>
+      <button type="button" class="nav-btn" id="ytSubBtn" title="切換 YouTube 0ms 雙語字幕疊加">🎬 雙語字幕</button>
+    </div>
+  </div>
+
+  <script>
+    const tabStrip = document.getElementById('tabStrip');
+    const addTabBtn = document.getElementById('addTabBtn');
+    const backBtn = document.getElementById('backBtn');
+    const fwdBtn = document.getElementById('fwdBtn');
+    const reloadBtn = document.getElementById('reloadBtn');
+    const homeBtn = document.getElementById('homeBtn');
+    const urlInput = document.getElementById('urlInput');
+    const translateBtn = document.getElementById('translateBtn');
+    const whitelistBtn = document.getElementById('whitelistBtn');
+    const styleSelect = document.getElementById('styleSelect');
+    const ytSubBtn = document.getElementById('ytSubBtn');
+
+    function renderState(state) {
+      if (!state) return;
+      const tabs = Array.isArray(state.tabs) ? state.tabs : [];
+
+      // 重繪分頁列（保留 + 按鈕在最後）
+      tabStrip.querySelectorAll('.tab-item').forEach((n) => n.remove());
+      for (const tab of tabs) {
+        const item = document.createElement('div');
+        item.className = 'tab-item' + (tab.id === state.activeTabId ? ' is-active' : '');
+        item.title = tab.url && !tab.isNewTab ? `${tab.title}\n${tab.url}` : tab.title;
+
+        const titleSpan = document.createElement('span');
+        titleSpan.className = 'tab-title';
+        titleSpan.textContent = tab.title || '新分頁';
+
+        const closeBtn = document.createElement('button');
+        closeBtn.type = 'button';
+        closeBtn.className = 'tab-close';
+        closeBtn.textContent = '×';
+        closeBtn.title = '關閉分頁';
+        closeBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          window.kzBrowser.closeTab(tab.id);
+        });
+
+        item.addEventListener('click', () => {
+          window.kzBrowser.switchTab(tab.id);
+        });
+
+        item.appendChild(titleSpan);
+        item.appendChild(closeBtn);
+        tabStrip.insertBefore(item, addTabBtn);
+      }
+
+      const activeTab = tabs.find((t) => t.id === state.activeTabId) || null;
+      backBtn.disabled = !activeTab?.canGoBack;
+      fwdBtn.disabled = !activeTab?.canGoForward;
+
+      if (document.activeElement !== urlInput) {
+        urlInput.value = activeTab && !activeTab.isNewTab ? (activeTab.url || '') : '';
+      }
+
+      const isWeb = Boolean(activeTab && !activeTab.isNewTab && activeTab.host);
+      translateBtn.disabled = !isWeb;
+      whitelistBtn.disabled = !isWeb;
+      if (isWeb && activeTab.isWhitelisted) {
+        whitelistBtn.classList.add('is-on');
+        whitelistBtn.textContent = '★ 已在白名單';
+      } else {
+        whitelistBtn.classList.remove('is-on');
+        whitelistBtn.textContent = '☆ 加白名單';
+      }
+
+      if (state.pageDisplayStyle) {
+        styleSelect.value = state.pageDisplayStyle;
+      }
+
+      const ytOn = state.enableYoutubeSubtitles !== false;
+      ytSubBtn.classList.toggle('is-yt-on', ytOn);
+      ytSubBtn.textContent = ytOn ? '🎬 雙語字幕 ON' : '🎬 雙語字幕 OFF';
+    }
+
+    addTabBtn.addEventListener('click', () => window.kzBrowser.createTab(''));
+    homeBtn.addEventListener('click', () => window.kzBrowser.createTab(''));
+    backBtn.addEventListener('click', () => window.kzBrowser.goBack());
+    fwdBtn.addEventListener('click', () => window.kzBrowser.goForward());
+    reloadBtn.addEventListener('click', () => window.kzBrowser.reload());
+    translateBtn.addEventListener('click', () => window.kzBrowser.toggleTranslate());
+    whitelistBtn.addEventListener('click', () => window.kzBrowser.toggleWhitelist());
+    styleSelect.addEventListener('change', () => window.kzBrowser.setDisplayStyle(styleSelect.value));
+    ytSubBtn.addEventListener('click', () => window.kzBrowser.toggleYoutubeSubtitles());
+
+    urlInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        const val = urlInput.value.trim();
+        if (val) {
+          window.kzBrowser.navigate(val);
+          urlInput.blur();
+        }
+      }
+    });
+
+    window.kzBrowser.onStateUpdated(renderState);
+    window.kzBrowser.onFocusAddressBar(() => {
+      urlInput.focus();
+      urlInput.select();
+    });
+    window.kzBrowser.getState().then(renderState);
+  </script>
+</body>
+</html>

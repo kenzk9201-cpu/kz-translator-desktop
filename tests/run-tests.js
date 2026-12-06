@@ -37,7 +37,8 @@ const {
   normalizeYoutubeUrl,
   parseDomainWhitelist,
   isHostInDomainWhitelist,
-  normalizeBrowserUrl
+  normalizeBrowserUrl,
+  normalizeBrowserInput
 } = require('../src/shared/youtubeSubtitleParser');
 const {
   buildTriggerReadButtons,
@@ -66,6 +67,7 @@ async function run() {
       'src/main/youtubeWindow.js',
       'src/main/main.js',
       'src/preload/preload.js',
+      'src/preload/browserShellPreload.js',
       'src/preload/youtubePreload.js',
       'src/renderer/popover.js',
       'src/renderer/settings.js'
@@ -236,6 +238,15 @@ async function run() {
     assert.strictEqual(normalizeBrowserUrl('news.ycombinator.com'), 'https://news.ycombinator.com/');
     assert.strictEqual(normalizeBrowserUrl('https://github.com/kenzk9201-cpu'), 'https://github.com/kenzk9201-cpu');
     assert.strictEqual(normalizeBrowserUrl('dQw4w9WgXcQ'), 'https://www.youtube.com/watch?v=dQw4w9WgXcQ');
+
+    // 多分頁網址列／搜尋列輸入正規化（空白→空白新分頁、網域→HTTPS、關鍵字→Google 搜尋）
+    assert.strictEqual(normalizeBrowserInput(''), '');
+    assert.strictEqual(normalizeBrowserInput('bbc.com/news'), 'https://bbc.com/news');
+    assert.strictEqual(normalizeBrowserInput('dQw4w9WgXcQ'), 'https://www.youtube.com/watch?v=dQw4w9WgXcQ');
+    assert.strictEqual(
+      normalizeBrowserInput('English news today'),
+      'https://www.google.com/search?q=English%20news%20today'
+    );
   });
 
   // 6b. 檢查 YouTube 字幕時間軸解析、二分搜尋與網址正規化
