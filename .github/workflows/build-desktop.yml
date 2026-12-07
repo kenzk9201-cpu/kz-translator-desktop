@@ -92,7 +92,9 @@ jobs:
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
         run: |
-          npx electron-builder --mac --arm64 --x64 --publish never --config electron-builder.yml
+          # 依序分開建置 arm64 與 x64（明確指定 dmg zip 避免併行建置），防止 macOS hdiutil 同時掛載/卸載衝突
+          npx electron-builder --mac dmg zip --arm64 --publish never --config electron-builder.yml
+          npx electron-builder --mac dmg zip --x64 --publish never --config electron-builder.yml
 
       - name: 上傳 macOS 打包成品
         uses: actions/upload-artifact@v4

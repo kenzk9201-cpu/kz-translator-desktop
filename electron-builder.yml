@@ -66,5 +66,6 @@ mac:
         - x64
 
 dmg:
-  title: "${productName} ${version}"
+  # 加上 ${arch} 區分 arm64 與 x64 的掛載磁碟名稱，避免 /Volumes/ 同名衝突導致 hdiutil detach 失敗
+  title: "${productName} ${version}${arch}"
   sign: false
