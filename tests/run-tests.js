@@ -47,6 +47,7 @@ const {
 } = require('../src/shared/accentButtons');
 const {
   DEFAULT_GOOGLE_DOC_NAME,
+  buildGoogleDocsPayload,
   GOOGLE_DOCS_GAS_CODE
 } = require('../src/shared/googleDocsGasTemplate');
 
@@ -350,14 +351,56 @@ async function run() {
     }
   });
 
-  // 6d. 檢查 Google Docs 單字卡設定預設值（「單字卡」）、自訂名稱持久化、舊網址移轉與 Apps Script 語法
-  check('Google Docs 預設「單字卡」設定、自訂名稱持久化與 Apps Script 語法檢查', () => {
+  // 6d. 檢查 Google Docs 單字卡設定預設值（「單字卡」）、Payload 格式（對齊 Smart Screen OCR Web App）、自訂名稱持久化與 Apps Script 語法
+  check('Google Docs 預設「單字卡」設定、標準單字卡 Payload 與 Apps Script 語法檢查', () => {
     assert.strictEqual(DEFAULT_GOOGLE_DOC_NAME, '單字卡');
     assert.strictEqual(DEFAULT_SETTINGS.googleDocName, '單字卡');
     new vm.Script(GOOGLE_DOCS_GAS_CODE, { filename: 'google-docs-gas.gs' });
     assert.ok(GOOGLE_DOCS_GAS_CODE.includes('DocumentApp') && GOOGLE_DOCS_GAS_CODE.includes('DriveApp'));
-    assert.ok(GOOGLE_DOCS_GAS_CODE.includes('#C8151B') && GOOGLE_DOCS_GAS_CODE.includes('#069EDF') && GOOGLE_DOCS_GAS_CODE.includes('#2CA637'));
-    assert.ok(GOOGLE_DOCS_GAS_CODE.includes('insertTable(insertIdx'));
+    assert.ok(GOOGLE_DOCS_GAS_CODE.includes('renderWordCardInCell') && GOOGLE_DOCS_GAS_CODE.includes('renderSentenceCardInCell'));
+    assert.ok(GOOGLE_DOCS_GAS_CODE.includes('#c01818') && GOOGLE_DOCS_GAS_CODE.includes('#0088cc') && GOOGLE_DOCS_GAS_CODE.includes('#059669'));
+
+    // 驗證英文單字卡轉換為 mode='word' 完整結構（morphemes / meaning / memoryTip / examples / sourceText / savedAt）
+    const wordPayload = buildGoogleDocsPayload({
+      text: 'incredible',
+      displayMode: 'english_morpheme',
+      phonetic: '[ɪnˋkrɛdəb!]',
+      pos: 'adj.',
+      translation: '不可信的',
+      morpheme: {
+        segments: [
+          { text: 'in', role: 'prefix', meaning: '不、否定' },
+          { text: 'cred', role: 'root', meaning: '相信' },
+          { text: 'ible', role: 'suffix', meaning: '可…的' }
+        ],
+        tipHighlight: { text: 'cred', role: 'root' },
+        tipBody: ' = 相信（credit 信用）'
+      },
+      examples: [{ en: 'She looks incredible.', zh: '她看起來太不可思議了。' }]
+    }, '單字卡');
+    assert.strictEqual(wordPayload.docName, '單字卡');
+    assert.strictEqual(wordPayload.sourceText, 'incredible');
+    assert.strictEqual(wordPayload.card.mode, 'word');
+    assert.strictEqual(wordPayload.card.meaning, '不可信的');
+    assert.strictEqual(wordPayload.card.memoryTip, 'cred = 相信（credit 信用）');
+    assert.strictEqual(wordPayload.card.morphemes.length, 3);
+    assert.deepStrictEqual(
+      wordPayload.card.morphemes.map((m) => `${m.type}:${m.label}:${m.part}`),
+      ['prefix:字首:in', 'root:字根:cred', 'suffix:字尾:ible']
+    );
+    assert.strictEqual(wordPayload.card.examples.length, 1);
+
+    // 驗證長句轉換為 mode='sentence' 並保留 sourceText 原文與 translation 譯文
+    const sentPayload = buildGoogleDocsPayload({
+      text: 'This tool works in any desktop application.',
+      displayMode: 'normal',
+      translation: '該工具適用於任何桌面應用程式。',
+      examples: []
+    }, '我的筆記');
+    assert.strictEqual(sentPayload.docName, '我的筆記');
+    assert.strictEqual(sentPayload.sourceText, 'This tool works in any desktop application.');
+    assert.strictEqual(sentPayload.card.mode, 'sentence');
+    assert.strictEqual(sentPayload.card.translation, '該工具適用於任何桌面應用程式。');
 
     // 驗證同步服務同時相容 { success: true } 與 { ok: true } 兩種 Apps Script 回傳格式
     const svcSrc = fs.readFileSync(path.join(ROOT, 'src/main/translatorService.js'), 'utf8');

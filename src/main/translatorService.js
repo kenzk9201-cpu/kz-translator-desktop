@@ -10,6 +10,7 @@
 'use strict';
 
 const Morpheme = require('../shared/morphemeEngine');
+const { buildGoogleDocsPayload } = require('../shared/googleDocsGasTemplate');
 const { USER_LANGUAGES, LEARNING_LANGUAGES } = require('./settingsStore');
 
 const lookupCache = new Map();
@@ -492,7 +493,8 @@ async function syncCardToGoogleDocs(card, settings) {
   if (!url.startsWith('https://script.google.com/macros/s/')) {
     throw new Error('請先至設定頁填寫有效的 Google Apps Script Web App URL');
   }
-  const savedAt = new Date().toLocaleString('zh-TW', { hour12: false });
+  // 轉換為與 Smart Screen OCR / Google Docs Web App 100% 一致的標準卡片格式（mode / morphemes / memoryTip / examples / sourceText / savedAt）
+  const bodyPayload = buildGoogleDocsPayload(card, docName);
 
   // Google Apps Script 冷啟動與寫入 Google Docs 常需數秒至數十秒，放寬逾時至 60 秒並透過 Electron 網路層傳送
   const res = await fetchWithTimeout(url, {
@@ -500,20 +502,7 @@ async function syncCardToGoogleDocs(card, settings) {
     redirect: 'follow',
     credentials: 'omit',
     headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-    body: JSON.stringify({
-      target: 'google_docs',
-      docName,
-      card: {
-        word: card.text,
-        displayMode: card.displayMode || 'normal',
-        phonetic: card.phonetic || '',
-        pos: card.pos || '',
-        translation: card.translation || '',
-        morpheme: card.morpheme || null,
-        examples: card.examples || [],
-        savedAt
-      }
-    })
+    body: JSON.stringify(bodyPayload)
   }, 60000);
 
   const raw = await res.text();
