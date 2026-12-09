@@ -170,6 +170,22 @@ public class KzSelectionHost {
         "greenshot"
     };
 
+    // 瀏覽器行程：Google Docs / Sheets / Figma / PDF.js 等 Canvas 網頁會將焦點放在隱藏輸入代理，
+    // 其 UIA TextPattern.GetSelection() 永遠回報空選區，因此瀏覽器內不可用 hasZeroSelection 阻擋 Ctrl+C 備援
+    private static readonly HashSet<string> BROWSER_PROCESS_NAMES = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
+        "chrome",
+        "msedge",
+        "firefox",
+        "brave",
+        "vivaldi",
+        "opera",
+        "arc"
+    };
+
+    public static bool IsBrowserProcessName(string procName) {
+        return !string.IsNullOrEmpty(procName) && BROWSER_PROCESS_NAMES.Contains(procName);
+    }
+
     [StructLayout(LayoutKind.Sequential)]
     private struct POINT {
         public int x;
@@ -803,11 +819,11 @@ public class KzSelectionHost {
                         string reqId = isHotkey ? cmd.Substring(16) : cmd.Substring(9);
                         uint seq = GetClipboardSequenceNumber();
 
+                        string detectedProcName = "";
                         if (!isHotkey) {
                             string skipReason;
                             string pointUiaType;
-                            string procName;
-                            if (!EvaluateAutoCaptureSafety(out skipReason, out pointUiaType, out procName)) {
+                            if (!EvaluateAutoCaptureSafety(out skipReason, out pointUiaType, out detectedProcName)) {
                                 Emit("{\"type\":\"uia_result\",\"id\":\"" + EscapeJson(reqId) + "\",\"text\":\"\",\"skipCopy\":true,\"hasZeroSelection\":false,\"reason\":\"" + EscapeJson(skipReason) + "\",\"clipSeq\":" + seq + ",\"inputSize\":" + inputSize + "}");
                                 continue;
                             }
@@ -817,6 +833,10 @@ public class KzSelectionHost {
                         bool focusedNonText;
                         string focusReason;
                         string txt = TryReadUiaSelection(out hasZeroSelection, out focusedNonText, out focusReason);
+                        // 瀏覽器內的 Canvas 應用（如 Google Docs）焦點位於隱藏代理 iframe，UIA 會誤報空選區；改允許安全 Ctrl+C 取字
+                        if (hasZeroSelection && IsBrowserProcessName(detectedProcName)) {
+                            hasZeroSelection = false;
+                        }
                         bool skipCopy = !isHotkey && focusedNonText;
                         Emit("{\"type\":\"uia_result\",\"id\":\"" + EscapeJson(reqId) + "\",\"text\":\"" + EscapeJson(txt) + "\",\"skipCopy\":" + (skipCopy ? "true" : "false") + ",\"hasZeroSelection\":" + (hasZeroSelection ? "true" : "false") + ",\"reason\":\"" + EscapeJson(focusReason) + "\",\"clipSeq\":" + seq + ",\"inputSize\":" + inputSize + "}");
                     } else if (cmd.StartsWith("SEND_COPY:")) {

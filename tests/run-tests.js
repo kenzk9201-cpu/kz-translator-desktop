@@ -331,7 +331,10 @@ async function run() {
         '  ([KzSelectionHost]::IsPointOnEdgeScrollbarStrip(0, 0, 1920, 1080, 1912, 40, 20) -eq $true),',
         '  ([KzSelectionHost]::IsPointOnEdgeScrollbarStrip(0, 0, 1920, 1080, 1912, 1040, 20) -eq $true),',
         '  ([KzSelectionHost]::IsPointOnEdgeScrollbarStrip(0, 0, 1920, 1080, 500, 500, 20) -eq $false),',
-        '  ([KzSelectionHost]::IsPointOnEdgeScrollbarStrip(100, 100, 180, 130, 175, 115, 20) -eq $false)',
+        '  ([KzSelectionHost]::IsPointOnEdgeScrollbarStrip(100, 100, 180, 130, 175, 115, 20) -eq $false),',
+        '  ([KzSelectionHost]::IsBrowserProcessName("chrome") -eq $true),',
+        '  ([KzSelectionHost]::IsBrowserProcessName("msedge") -eq $true),',
+        '  ([KzSelectionHost]::IsBrowserProcessName("nlnotes") -eq $false)',
         ')',
         'if ($checks -contains $false) { throw ("C# guard assertion failed: " + ($checks -join ",")) }',
         'Write-Output "CSHARP_GUARDS_OK"'
