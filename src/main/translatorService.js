@@ -522,10 +522,11 @@ async function syncCardToGoogleDocs(card, settings) {
   }
   let data = null;
   try { data = JSON.parse(raw); } catch (_) {}
-  if (!data || !data.success) {
+  // 相容不同版本 Apps Script 回傳格式（{ success: true } 或 { ok: true } 皆視為成功）
+  if (!data || !(data.success || data.ok)) {
     throw new Error(data?.error || `Google Docs 同步失敗（回傳：${raw.slice(0, 100)}）`);
   }
-  return { ...data, docName: data.docName || docName };
+  return { ...data, success: true, ok: true, docName: data.docName || docName };
 }
 
 async function fetchGoogleTranslatePost(text, targetLang, forcePost = false) {

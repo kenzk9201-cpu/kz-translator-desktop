@@ -359,6 +359,10 @@ async function run() {
     assert.ok(GOOGLE_DOCS_GAS_CODE.includes('#C8151B') && GOOGLE_DOCS_GAS_CODE.includes('#069EDF') && GOOGLE_DOCS_GAS_CODE.includes('#2CA637'));
     assert.ok(GOOGLE_DOCS_GAS_CODE.includes('insertTable(insertIdx'));
 
+    // 驗證同步服務同時相容 { success: true } 與 { ok: true } 兩種 Apps Script 回傳格式
+    const svcSrc = fs.readFileSync(path.join(ROOT, 'src/main/translatorService.js'), 'utf8');
+    assert.ok(svcSrc.includes('!(data.success || data.ok)'), 'syncCardToGoogleDocs 必須同時相容 success:true 與 ok:true 回傳');
+
     // 驗證舊版 settings.json（含 gmailWebAppUrl）載入時自動移轉網址並套用預設「單字卡」名稱，且支援自訂名稱儲存
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kz-gdocs-test-'));
     try {
