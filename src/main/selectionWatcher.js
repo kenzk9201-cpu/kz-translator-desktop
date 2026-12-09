@@ -257,16 +257,21 @@ class SelectionWatcher {
 
       if (process.platform === 'win32') {
         if (!this.child) this.start(this.enabled);
-        // 1. 先嘗試 Windows UI Automation（0 干擾剪貼簿，適用記事本/Word/Edge/Chrome/VS Code）
-        const uiaRes = await this._sendHelperRequest('READ_UIA', 320);
+        // 1. 先嘗試 Windows UI Automation（0 干擾剪貼簿，同時自動檢查捲軸、清單與 HCL Notes 視界防護）
+        const uiaCmd = fromHotkey ? 'READ_UIA_HOTKEY' : 'READ_UIA';
+        const uiaRes = await this._sendHelperRequest(uiaCmd, 380);
         if (uiaRes && uiaRes.text && uiaRes.text.trim()) {
           text = uiaRes.text.trim();
         }
 
-        // 2. 若目標軟體未支援 UIA TextPattern（如 PDF/LINE/Notes），安全暫借剪貼簿執行 Ctrl+C 後立即還原
-        if (!text) {
+        // 若自動監聽判定為捲軸／非文字控制項／HCL Notes 視界或 UIA 明確為空選區，絕不自動發送 Ctrl+C，避免誤跳按鈕或誤複製文件
+        const shouldSkipAutoCopy = !fromHotkey && Boolean(uiaRes && (uiaRes.skipCopy || uiaRes.hasZeroSelection));
+
+        // 2. 若目標軟體未支援 UIA TextPattern（如 Chrome / PDF / LINE / Notes 已開啟文件），安全暫借剪貼簿執行 Ctrl+C 後立即還原
+        let copyRes = null;
+        if (!text && !shouldSkipAutoCopy) {
           const snap = snapshotClipboard();
-          const copyRes = await this._sendHelperRequest('SEND_COPY', 700);
+          copyRes = await this._sendHelperRequest('SEND_COPY', 700);
           if (copyRes && copyRes.changed) {
             const copied = (clipboard.readText() || '').trim();
             if (copied) {
@@ -277,6 +282,7 @@ class SelectionWatcher {
             }
           }
         }
+        appendWatcherLog(`win capture fromHotkey=${fromHotkey} skipCopy=${Boolean(uiaRes?.skipCopy)} zeroSel=${Boolean(uiaRes?.hasZeroSelection)} reason=${uiaRes?.reason || ''} copyChanged=${Boolean(copyRes?.changed)} textLen=${text.length}`);
       } else if (process.platform === 'darwin') {
         if (!this.child) this.start(this.enabled);
 

@@ -11,6 +11,7 @@
 'use strict';
 
 const assert = require('assert');
+const { execFileSync } = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -278,6 +279,70 @@ async function run() {
     assert.strictEqual(normalizeYoutubeUrl(''), 'https://www.youtube.com/');
     assert.strictEqual(normalizeYoutubeUrl('dQw4w9WgXcQ'), 'https://www.youtube.com/watch?v=dQw4w9WgXcQ');
     assert.strictEqual(normalizeYoutubeUrl('https://youtu.be/dQw4w9WgXcQ?t=42'), 'https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=42');
+  });
+
+  // 6c. 檢查捲軸防誤觸與 HCL Notes 視界防護（避免拉捲軸跳出 [譯][讀] 或在 Notes 視界誤送 Ctrl+C 複製文件）
+  check('Windows 捲軸防誤觸、HCL Notes 視界防護與內建瀏覽器捲軸檢查', () => {
+    const ps1Raw = fs.readFileSync(path.join(ROOT, 'src/main/win-selection-watcher.ps1'));
+    assert.ok(ps1Raw[0] === 0xEF && ps1Raw[1] === 0xBB && ps1Raw[2] === 0xBF, 'win-selection-watcher.ps1 必須含 UTF-8 BOM，避免繁中 Windows PowerShell 5.1 Big5 誤讀中文註解吞掉換行');
+    const ps1 = ps1Raw.toString('utf8');
+    const watcherJs = fs.readFileSync(path.join(ROOT, 'src/main/selectionWatcher.js'), 'utf8');
+    const preloadJs = fs.readFileSync(path.join(ROOT, 'src/preload/youtubePreload.js'), 'utf8');
+
+    assert.ok(ps1.includes('IRIS.view') && ps1.includes('NotesLineView'), '必須攔截 HCL Notes 視界類別');
+    assert.ok(ps1.includes('IsPointOnEdgeScrollbarStrip') && ps1.includes('GetScrollBarInfo') && ps1.includes('WM_NCHITTEST'), '必須包含多層捲軸與非客戶區偵測');
+    assert.ok(ps1.includes('IsNotesDocumentSurface') && ps1.includes('NOTES_PROCESS_NAMES'), '必須區分 HCL Notes 視界與開啟文件區域');
+    assert.ok(watcherJs.includes('shouldSkipAutoCopy') && watcherJs.includes('READ_UIA_HOTKEY'), 'selectionWatcher 必須尊重 skipCopy/hasZeroSelection 並保留快捷鍵觸發');
+    assert.ok(preloadJs.includes('isEventOnViewportScrollbar') && preloadJs.includes('webMouseDownOnScrollbar'), '內建瀏覽器選字監聽必須排除視窗捲軸拖拉');
+
+    // 在 Windows 環境下實際編譯 C# 類別並驗證每項防護函式的真實回傳值
+    if (process.platform === 'win32') {
+      const m = ps1.match(/\$csharp\s*=\s*@"([\s\S]*?)"@/);
+      assert.ok(m && m[1], '應可擷取 win-selection-watcher.ps1 內嵌 C# 程式碼');
+      const testScript = [
+        '$ErrorActionPreference = "Stop"',
+        'Add-Type -AssemblyName System.Windows.Forms, WindowsBase, UIAutomationClient, UIAutomationTypes',
+        `$code = @"\n${m[1]}\n"@`,
+        'Add-Type -TypeDefinition $code -ReferencedAssemblies System.Windows.Forms, WindowsBase, UIAutomationClient, UIAutomationTypes',
+        '$checks = @(',
+        '  ([KzSelectionHost]::IsBlockedClassName("ScrollBar") -eq $true),',
+        '  ([KzSelectionHost]::IsBlockedClassName("NotesScrollBar") -eq $true),',
+        '  ([KzSelectionHost]::IsBlockedClassName("IRIS.view") -eq $true),',
+        '  ([KzSelectionHost]::IsBlockedClassName("NotesLineView") -eq $true),',
+        '  ([KzSelectionHost]::IsBlockedClassName("SysListView32") -eq $true),',
+        '  ([KzSelectionHost]::IsBlockedClassName("IRIS.tedit") -eq $false),',
+        '  ([KzSelectionHost]::IsBlockedClassName("Chrome_RenderWidgetHostHWND") -eq $false),',
+        '  ([KzSelectionHost]::IsBlockedControlTypeName("ControlType.ScrollBar") -eq $true),',
+        '  ([KzSelectionHost]::IsBlockedControlTypeName("ControlType.Thumb") -eq $true),',
+        '  ([KzSelectionHost]::IsBlockedControlTypeName("ControlType.CheckBox") -eq $true),',
+        '  ([KzSelectionHost]::IsBlockedControlTypeName("ControlType.ListItem") -eq $true),',
+        '  ([KzSelectionHost]::IsBlockedControlTypeName("ControlType.Document") -eq $false),',
+        '  ([KzSelectionHost]::IsNotesDocumentSurface("IRIS.tedit", "") -eq $true),',
+        '  ([KzSelectionHost]::IsNotesDocumentSurface("Chrome_RenderWidgetHostHWND", "") -eq $true),',
+        '  ([KzSelectionHost]::IsNotesDocumentSurface("IRIS.view", "") -eq $false),',
+        '  ([KzSelectionHost]::IsNotesDocumentSurface("SWT_Window0", "ControlType.Pane") -eq $false),',
+        '  ([KzSelectionHost]::IsNotesDocumentSurface("SWT_Window0", "ControlType.Document") -eq $true),',
+        '  ([KzSelectionHost]::IsPointOnEdgeScrollbarStrip(0, 0, 1920, 1080, 1912, 40, 20) -eq $true),',
+        '  ([KzSelectionHost]::IsPointOnEdgeScrollbarStrip(0, 0, 1920, 1080, 1912, 1040, 20) -eq $true),',
+        '  ([KzSelectionHost]::IsPointOnEdgeScrollbarStrip(0, 0, 1920, 1080, 500, 500, 20) -eq $false),',
+        '  ([KzSelectionHost]::IsPointOnEdgeScrollbarStrip(100, 100, 180, 130, 175, 115, 20) -eq $false)',
+        ')',
+        'if ($checks -contains $false) { throw ("C# guard assertion failed: " + ($checks -join ",")) }',
+        'Write-Output "CSHARP_GUARDS_OK"'
+      ].join('\r\n');
+      const tmpPs1 = path.join(os.tmpdir(), `kz-guard-test-${Date.now()}.ps1`);
+      try {
+        fs.writeFileSync(tmpPs1, '\uFEFF' + testScript, 'utf8');
+        const out = execFileSync(
+          'powershell.exe',
+          ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', tmpPs1],
+          { encoding: 'utf8', timeout: 25000 }
+        );
+        assert.ok(out.includes('CSHARP_GUARDS_OK'), `C# 編譯與防護驗證未通過: ${out}`);
+      } finally {
+        try { fs.unlinkSync(tmpPs1); } catch (_) {}
+      }
+    }
   });
 
   // 7. 實際驗證翻譯服務條件分流（英文單字含雙語例句中文翻譯 vs 日文 vs 英文長句）

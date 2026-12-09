@@ -1057,14 +1057,32 @@ function handleYoutubeMainMessage(event) {
 // 5. 內建瀏覽器內選字 → 觸發多口音 [譯][讀][讀][讀] 浮動列
 // =========================================================
 let webSelectionTimer = null;
+let webMouseDownOnScrollbar = false;
+
+/**
+ * 判斷滑鼠事件座標是否位於視窗右側直捲軸或底部橫捲軸上，避免拉動捲軸誤觸發 [譯][讀]
+ */
+function isEventOnViewportScrollbar(ev) {
+  const docEl = document.documentElement;
+  if (!docEl || !ev) return false;
+  const cw = docEl.clientWidth || window.innerWidth;
+  const ch = docEl.clientHeight || window.innerHeight;
+  return (cw > 0 && ev.clientX >= cw) || (ch > 0 && ev.clientY >= ch);
+}
+
 function initWebSelectionBridge() {
   // 在內建瀏覽器網頁內按下滑鼠（準備點其他位置或重新選字）即先隱藏既有 [譯][讀] 觸發列
-  document.addEventListener('mousedown', () => {
+  document.addEventListener('mousedown', (e) => {
+    webMouseDownOnScrollbar = isEventOnViewportScrollbar(e);
     ipcRenderer.send('kz:web-dismiss-trigger');
   }, true);
 
   document.addEventListener('mouseup', (e) => {
     if (e.button !== 0) return;
+    if (webMouseDownOnScrollbar || isEventOnViewportScrollbar(e)) {
+      webMouseDownOnScrollbar = false;
+      return;
+    }
     const target = e.target;
     if (target && target.closest && target.closest('#imt-floating-ball, #movie_player, .html5-video-player, input, textarea, button, select')) {
       return;
