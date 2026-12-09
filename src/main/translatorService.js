@@ -482,53 +482,37 @@ function escapeHtml(s) {
 }
 
 /**
- * 同步單字卡至 Gmail 草稿（相容原 KZ翻譯 Chrome 擴充功能 Apps Script）
+ * 同步單字卡至 Google Docs（預設文件名稱：「單字卡」，可於設定頁自行調整）
+ * 透過 Google Apps Script Web App（DocumentApp + DriveApp）自動尋找或建立同名 Google 文件，
+ * 並將彩色詞素單字卡插在文件最上方。
  */
-async function syncCardToGmailDraft(card, settings) {
-  const url = (settings.gmailWebAppUrl || '').trim();
-  const subject = (settings.gmailDraftSubject || '查詢').trim() || '查詢';
+async function syncCardToGoogleDocs(card, settings) {
+  const url = String(settings.googleDocsWebAppUrl || settings.gmailWebAppUrl || '').trim();
+  const docName = String(settings.googleDocName || '單字卡').trim() || '單字卡';
   if (!url.startsWith('https://script.google.com/macros/s/')) {
     throw new Error('請先至設定頁填寫有效的 Google Apps Script Web App URL');
   }
   const savedAt = new Date().toLocaleString('zh-TW', { hour12: false });
-  // 多字根單字依序使用不同色票（天藍／琥珀橘／紫羅蘭／深海軍藍）以清楚區分
-  const rootPalette = ['#069EDF', '#D67208', '#7E3F98', '#0E5A8A'];
-  let rootOrder = 0;
-  const headerHtml = card.displayMode === 'english_morpheme' && Array.isArray(card.morpheme?.segments)
-    ? card.morpheme.segments.map((s) => {
-        const bg = s.role === 'prefix'
-          ? '#C8151B'
-          : s.role === 'suffix'
-            ? '#2CA637'
-            : rootPalette[(rootOrder++) % rootPalette.length];
-        return `<span style="background:${bg};color:#fff;padding:2px 5px;font-weight:700;display:inline-block;">${escapeHtml(s.text)}</span>`;
-      }).join('')
-    : `<strong style="font-size:16px;">${escapeHtml(card.text)}</strong>`;
 
-  const cardHtml = `<div style="font-family:system-ui,sans-serif;background:#fff;border:1px solid #d6d3cd;border-radius:8px;padding:12px 14px;margin-bottom:10px;max-width:640px;">` +
-    `<div style="margin-bottom:6px;">${headerHtml} <span style="color:#475569;margin-left:8px;">${escapeHtml(card.phonetic || '')}</span> <i>${escapeHtml(card.pos || '')}</i> <strong>${escapeHtml(card.translation || '')}</strong></div>` +
-    (card.morpheme?.tipBody ? `<div style="font-size:13px;color:#334155;"><span style="background:#A59789;color:#fff;border-radius:99px;padding:1px 8px;font-size:11px;margin-right:6px;">記憶技巧</span>${escapeHtml(card.morpheme.tipHighlight?.text || '')}${escapeHtml(card.morpheme.tipBody)}</div>` : '') +
-    (Array.isArray(card.examples) && card.examples.length > 0
-      ? card.examples.map((ex, i) => `<div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;padding:6px 9px;margin-top:6px;font-size:12.5px;"><div style="color:#0f172a;">${i + 1}. ${escapeHtml(ex.en || '')}</div><div style="color:#64748b;margin-top:2px;">${escapeHtml(ex.zh || '')}</div></div>`).join('')
-      : '') +
-    `<div style="font-size:11px;color:#94a3b8;margin-top:6px;">${savedAt}</div></div>`;
-
-  // Google Apps Script 冷啟動與寫入 Gmail 草稿常需 15~45 秒，將逾時放寬至 60 秒並透過 Electron Chromium 網路層傳送
+  // Google Apps Script 冷啟動與寫入 Google Docs 常需數秒至數十秒，放寬逾時至 60 秒並透過 Electron 網路層傳送
   const res = await fetchWithTimeout(url, {
     method: 'POST',
     redirect: 'follow',
     credentials: 'omit',
     headers: { 'Content-Type': 'text/plain;charset=utf-8' },
     body: JSON.stringify({
-      subject,
+      target: 'google_docs',
+      docName,
       card: {
         word: card.text,
+        displayMode: card.displayMode || 'normal',
         phonetic: card.phonetic || '',
+        pos: card.pos || '',
         translation: card.translation || '',
+        morpheme: card.morpheme || null,
         examples: card.examples || [],
         savedAt
-      },
-      cardHtml
+      }
     })
   }, 60000);
 
@@ -539,9 +523,9 @@ async function syncCardToGmailDraft(card, settings) {
   let data = null;
   try { data = JSON.parse(raw); } catch (_) {}
   if (!data || !data.success) {
-    throw new Error(data?.error || `Gmail 草稿同步失敗（回傳：${raw.slice(0, 100)}）`);
+    throw new Error(data?.error || `Google Docs 同步失敗（回傳：${raw.slice(0, 100)}）`);
   }
-  return { ...data, subject };
+  return { ...data, docName: data.docName || docName };
 }
 
 async function fetchGoogleTranslatePost(text, targetLang, forcePost = false) {
@@ -756,7 +740,8 @@ async function translateSubtitleBatch(texts, settings, options = {}) {
 module.exports = {
   lookupText,
   translateSubtitleBatch,
-  syncCardToGmailDraft,
+  syncCardToGoogleDocs,
+  syncCardToGmailDraft: syncCardToGoogleDocs,
   getEffectiveGeminiModel,
   getEffectiveOpenAIModel,
   getLangDisplayName

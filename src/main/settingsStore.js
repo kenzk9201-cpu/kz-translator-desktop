@@ -74,7 +74,10 @@ const DEFAULT_SETTINGS = {
   ttsRate: 0.95,
   selectedVoiceURI: '',
   multiEnglishAccents: ['en-US'],
-  // Gmail 草稿單字本同步設定
+  // Google Docs 單字卡同步設定（預設文件名稱：「單字卡」，可於設定頁自行調整）
+  googleDocName: '單字卡',
+  googleDocsWebAppUrl: '',
+  // 舊版欄位保留以利平滑相容既有設定檔
   gmailDraftSubject: '查詢',
   gmailWebAppUrl: '',
   // 內建雙語網頁與 YouTube 雙語字幕設定
@@ -137,6 +140,13 @@ function createStore(userDataDir) {
       if (fs.existsSync(settingsPath)) {
         const parsed = JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
         const merged = { ...DEFAULT_SETTINGS, ...parsed };
+        // 自動沿用舊版已填寫的 Apps Script Web App URL，避免升級後需重新貼上
+        if (!merged.googleDocsWebAppUrl && parsed.gmailWebAppUrl) {
+          merged.googleDocsWebAppUrl = String(parsed.gmailWebAppUrl).trim();
+        }
+        if (!merged.googleDocName || !String(merged.googleDocName).trim()) {
+          merged.googleDocName = DEFAULT_SETTINGS.googleDocName;
+        }
         // 防呆：若舊檔誤含簡體中文則強制修正為繁體中文
         if (merged.userLang === 'zh-CN') merged.userLang = 'zh-TW';
         if (merged.learningLang === 'zh-CN') merged.learningLang = 'en-US';

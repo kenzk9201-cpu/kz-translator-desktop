@@ -518,20 +518,23 @@
       </div>
 
       <div class="surface">
-        <h2>Gmail 草稿單字本同步（選填）</h2>
+        <h2>Google Docs 單字卡同步（選填）</h2>
         <div class="field-grid">
           <div class="field">
-            <label for="cfgGmailSubject">Gmail 草稿主旨</label>
-            <input type="text" id="cfgGmailSubject" placeholder="查詢">
+            <label for="cfgGoogleDocName">Google Docs 預設文件名稱</label>
+            <input type="text" id="cfgGoogleDocName" placeholder="單字卡">
+            <div class="field-hint">預設寫入 Google 雲端硬碟的「單字卡」文件（找不到時自動建立），可隨時自訂名稱。</div>
           </div>
           <div class="field">
-            <label for="cfgGmailUrl">Google Apps Script Web App URL</label>
-            <input type="url" id="cfgGmailUrl" placeholder="https://script.google.com/macros/s/.../exec">
+            <label for="cfgGoogleDocsUrl">Google Apps Script Web App URL</label>
+            <input type="url" id="cfgGoogleDocsUrl" placeholder="https://script.google.com/macros/s/.../exec">
+            <div class="field-hint">貼入新版 Google Docs Apps Script 部署網址（誰可以存取：所有人），最新單字卡會自動插在最上方。</div>
           </div>
         </div>
         <div class="save-bar">
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-            <button type="button" class="btn btn-sm" id="testGmailBtn">測試寫入 Gmail 草稿</button>
+            <button type="button" class="btn btn-sm" id="testGoogleDocsBtn">測試寫入 Google Docs</button>
+            <button type="button" class="btn btn-sm" id="copyGasCodeBtn">複製 Google Docs Apps Script 程式碼</button>
             <span class="field-hint" style="margin:0;">所有 API Key 與設定均僅儲存在本機。</span>
           </div>
           <button type="button" class="btn btn-primary" id="saveAllConfigBtn">儲存所有設定</button>

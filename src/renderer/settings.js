@@ -50,9 +50,10 @@
     cfgGeminiTtsVoice: document.getElementById('cfgGeminiTtsVoice'),
     cfgTtsRate: document.getElementById('cfgTtsRate'),
     testVoiceBtn: document.getElementById('testVoiceBtn'),
-    cfgGmailSubject: document.getElementById('cfgGmailSubject'),
-    cfgGmailUrl: document.getElementById('cfgGmailUrl'),
-    testGmailBtn: document.getElementById('testGmailBtn'),
+    cfgGoogleDocName: document.getElementById('cfgGoogleDocName'),
+    cfgGoogleDocsUrl: document.getElementById('cfgGoogleDocsUrl'),
+    testGoogleDocsBtn: document.getElementById('testGoogleDocsBtn'),
+    copyGasCodeBtn: document.getElementById('copyGasCodeBtn'),
     saveAllConfigBtn: document.getElementById('saveAllConfigBtn'),
     topbarYtBtn: document.getElementById('topbarYtBtn'),
     ytUrlInput: document.getElementById('ytUrlInput'),
@@ -230,8 +231,8 @@
     el.cfgEdgeEnglishVoice.value = s.edgeEnglishVoice || 'en-US-JennyNeural';
     el.cfgGeminiTtsVoice.value = s.geminiTtsVoice || 'Kore';
     el.cfgTtsRate.value = String(s.ttsRate || 0.95);
-    el.cfgGmailSubject.value = s.gmailDraftSubject || '查詢';
-    el.cfgGmailUrl.value = s.gmailWebAppUrl || '';
+    el.cfgGoogleDocName.value = s.googleDocName || '單字卡';
+    el.cfgGoogleDocsUrl.value = s.googleDocsWebAppUrl || s.gmailWebAppUrl || '';
     if (el.cfgEnableYoutubeSubtitles) {
       el.cfgEnableYoutubeSubtitles.checked = s.enableYoutubeSubtitles !== false;
     }
@@ -286,8 +287,9 @@
       geminiTtsVoice: el.cfgGeminiTtsVoice.value || 'Kore',
       ttsRate: Number(el.cfgTtsRate.value || 0.95),
       multiEnglishAccents: checkedAccents.length > 0 ? checkedAccents : ['en-US'],
-      gmailDraftSubject: el.cfgGmailSubject.value.trim() || '查詢',
-      gmailWebAppUrl: el.cfgGmailUrl.value.trim(),
+      googleDocName: el.cfgGoogleDocName.value.trim() || '單字卡',
+      googleDocsWebAppUrl: el.cfgGoogleDocsUrl.value.trim(),
+      gmailWebAppUrl: el.cfgGoogleDocsUrl.value.trim(),
       enableYoutubeSubtitles: el.cfgEnableYoutubeSubtitles ? el.cfgEnableYoutubeSubtitles.checked : true,
       showFloatBall: el.cfgShowFloatBall ? el.cfgShowFloatBall.checked : true,
       pageDisplayStyle: el.cfgPageDisplayStyle ? el.cfgPageDisplayStyle.value : 'normal',
@@ -470,32 +472,51 @@
     if (el.cfgPageDisplayStyle) {
       el.cfgPageDisplayStyle.addEventListener('change', saveCurrentForm);
     }
-    el.testGmailBtn.addEventListener('click', async () => {
-      el.testGmailBtn.disabled = true;
-      el.testGmailBtn.textContent = '寫入測試中...';
+    el.testGoogleDocsBtn.addEventListener('click', async () => {
+      el.testGoogleDocsBtn.disabled = true;
+      el.testGoogleDocsBtn.textContent = '寫入測試中...';
       try {
-        const res = await window.kzDesktop.syncGmail(
+        const docName = el.cfgGoogleDocName.value.trim() || '單字卡';
+        const res = await window.kzDesktop.syncGoogleDocs(
           {
             text: 'incredible',
             displayMode: 'english_morpheme',
             phonetic: '[ɪnˋkrɛdəb!]',
             pos: 'adj.',
             translation: '不可信的；無法相信的（KZ翻譯 桌面版連線測試）',
+            morpheme: {
+              segments: [
+                { text: 'in', role: 'prefix' },
+                { text: 'cred', role: 'root' },
+                { text: 'ible', role: 'suffix' }
+              ],
+              tipHighlight: { text: 'cred', role: 'root' },
+              tipBody: ' = 相信（credit 信用）'
+            },
             examples: [{ en: 'This desktop tool is incredible.', zh: '這個桌面工具非常出色。' }]
           },
           {
             overrideSettings: {
-              gmailDraftSubject: el.cfgGmailSubject.value.trim() || '查詢',
-              gmailWebAppUrl: el.cfgGmailUrl.value.trim()
+              googleDocName: docName,
+              googleDocsWebAppUrl: el.cfgGoogleDocsUrl.value.trim()
             }
           }
         );
-        showToast(res.ok ? `測試寫入 Gmail 草稿「${res.subject || '查詢'}」成功！` : `測試失敗：${res.error}`);
+        showToast(res.ok ? `測試寫入 Google Docs「${res.docName || docName}」成功！` : `測試失敗：${res.error}`);
       } catch (err) {
         showToast(`測試失敗：${err.message || err}`);
       } finally {
-        el.testGmailBtn.disabled = false;
-        el.testGmailBtn.textContent = '測試寫入 Gmail 草稿';
+        el.testGoogleDocsBtn.disabled = false;
+        el.testGoogleDocsBtn.textContent = '測試寫入 Google Docs';
+      }
+    });
+    el.copyGasCodeBtn.addEventListener('click', async () => {
+      try {
+        const code = await window.kzDesktop.getGoogleDocsGasCode();
+        await window.kzDesktop.copyText(code);
+        showToast('已複製 Google Docs Apps Script 程式碼！請貼入 Apps Script 並重新部署（授權存取 Google 文件與雲端硬碟）。');
+      } catch (err) {
+        showToast(`複製失敗：${err.message || err}`);
       }
     });
     el.cfgGeminiModel.addEventListener('change', () => {

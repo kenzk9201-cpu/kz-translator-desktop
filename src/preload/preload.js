@@ -16,11 +16,13 @@ contextBridge.exposeInMainWorld('kzDesktop', {
   deleteWordbookItem: (word) => ipcRenderer.invoke('kz:delete-wordbook-item', word),
   exportWordbook: (format) => ipcRenderer.invoke('kz:export-wordbook', format),
 
-  // 翻譯、發音與 Gmail 同步
+  // 翻譯、發音與 Google Docs 單字卡同步
   lookupText: (text) => ipcRenderer.invoke('kz:lookup-text', text),
   speakText: (payload) => ipcRenderer.invoke('kz:speak-text', payload),
   stopSpeak: () => ipcRenderer.invoke('kz:stop-speak'),
-  syncGmail: (card, options) => ipcRenderer.invoke('kz:sync-gmail', card, options),
+  syncGoogleDocs: (card, options) => ipcRenderer.invoke('kz:sync-google-docs', card, options),
+  syncGmail: (card, options) => ipcRenderer.invoke('kz:sync-google-docs', card, options),
+  getGoogleDocsGasCode: () => ipcRenderer.invoke('kz:get-google-docs-gas-code'),
   copyText: (text) => ipcRenderer.invoke('kz:copy-text', text),
 
   // 浮動 [譯][讀] 觸發鈕操作

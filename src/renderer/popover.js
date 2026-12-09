@@ -161,7 +161,7 @@
         <div class="toolbar-group">
           <button type="button" class="btn btn-sm js-copy">複製</button>
           <button type="button" class="btn btn-sm ${isSaved ? '' : 'btn-primary'} js-save">${isSaved ? '已收藏' : '收藏單字本'}</button>
-          <button type="button" class="btn btn-sm js-gmail">存 Gmail</button>
+          <button type="button" class="btn btn-sm js-gdocs">存 Docs</button>
         </div>
       </div>
       <div class="status-line is-hidden" id="statusLine"></div>
@@ -200,21 +200,21 @@
       btn.classList.toggle('btn-primary', !res.saved);
       setStatus(res.saved ? '已加入本機單字本' : '已從本機單字本移除');
     });
-    bodyEl.querySelector('.js-gmail')?.addEventListener('click', async (e) => {
+    bodyEl.querySelector('.js-gdocs')?.addEventListener('click', async (e) => {
       const btn = e.currentTarget;
       btn.disabled = true;
       try {
-        const res = await window.kzDesktop.syncGmail(card);
+        const res = await window.kzDesktop.syncGoogleDocs(card);
         if (!res || !res.ok) {
-          setStatus(res?.error || 'Gmail 同步失敗', true);
+          setStatus(res?.error || 'Google Docs 同步失敗', true);
         } else {
           const countHint = res.data?.totalCount ? `（累計 ${res.data.totalCount} 張）` : '';
           btn.textContent = '已存入';
-          setStatus(`已瞬間存入 Gmail 草稿「${res.subject || '查詢'}」${countHint}，背景自動同步中`);
-          setTimeout(() => { btn.textContent = '存 Gmail'; }, 1800);
+          setStatus(`已瞬間存入 Google Docs「${res.docName || '單字卡'}」${countHint}，背景自動同步中`);
+          setTimeout(() => { btn.textContent = '存 Docs'; }, 1800);
         }
       } catch (err) {
-        setStatus(err.message || 'Gmail 同步失敗', true);
+        setStatus(err.message || 'Google Docs 同步失敗', true);
       } finally {
         btn.disabled = false;
       }

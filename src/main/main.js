@@ -36,7 +36,8 @@ const {
   createStore
 } = require('./settingsStore');
 const { SelectionWatcher } = require('./selectionWatcher');
-const { lookupText, translateSubtitleBatch, syncCardToGmailDraft } = require('./translatorService');
+const { lookupText, translateSubtitleBatch, syncCardToGoogleDocs } = require('./translatorService');
+const { DEFAULT_GOOGLE_DOC_NAME, GOOGLE_DOCS_GAS_CODE } = require('../shared/googleDocsGasTemplate');
 const { createYoutubeWindowManager } = require('./youtubeWindow');
 const {
   TTS_ENGINES,
@@ -82,7 +83,7 @@ let hotkeyError = '';
 // 暫存最近一次偵測到的選取文字與游標位置
 let pendingSelection = { text: '', x: 200, y: 200 };
 
-// Gmail 草稿背景同步佇列（比照 Web 擴充功能：點擊即 0.05 秒瞬間回應，背景排隊順序寫入 GAS 不卡介面）
+// Google Docs 單字卡背景同步佇列（點擊即 0.05 秒瞬間回應，背景排隊順序寫入 GAS 不卡介面）
 let gmailQueueState = { queue: [], countMap: {} };
 let isGmailQueueRunning = false;
 
@@ -91,14 +92,15 @@ async function processGmailSyncQueue() {
   isGmailQueueRunning = true;
   while (gmailQueueState.queue.length > 0) {
     const job = gmailQueueState.queue[0];
+    const targetDocName = String(job.docName || job.subject || DEFAULT_GOOGLE_DOC_NAME).trim() || DEFAULT_GOOGLE_DOC_NAME;
     try {
-      const res = await syncCardToGmailDraft(job.card, {
+      const res = await syncCardToGoogleDocs(job.card, {
         ...settings,
-        gmailDraftSubject: job.subject,
-        gmailWebAppUrl: job.url
+        googleDocName: targetDocName,
+        googleDocsWebAppUrl: job.url
       });
       if (res && typeof res.totalCount === 'number') {
-        gmailQueueState.countMap[job.subject] = res.totalCount;
+        gmailQueueState.countMap[targetDocName] = res.totalCount;
       }
       gmailQueueState.queue.shift();
       store.saveGmailQueueState(gmailQueueState);
@@ -109,7 +111,7 @@ async function processGmailSyncQueue() {
         await new Promise((r) => setTimeout(r, 2000));
         continue;
       }
-      console.warn('Gmail 背景同步失敗，已移出佇列:', err?.message || err);
+      console.warn('Google Docs 背景同步失敗，已移出佇列:', err?.message || err);
       gmailQueueState.queue.shift();
       store.saveGmailQueueState(gmailQueueState);
     }
@@ -450,14 +452,21 @@ function applyWatcherState() {
   updateTrayMenu();
 }
 
+/**
+ * 同步開機自動啟動設定
+ * 未打包模式（直接以 electron.exe 執行）必須補傳專案根目錄 ROOT_DIR，
+ * 否則開機僅會啟動空殼 electron.exe 並顯示 Electron 預設歡迎畫面。
+ */
 function applyAutoStartSetting(enabled) {
   if (isSmokeTest) return;
   try {
     const exePath = process.env.PORTABLE_EXECUTABLE_FILE || process.execPath;
+    const isDevElectron = !app.isPackaged && !process.env.PORTABLE_EXECUTABLE_FILE;
+    const loginArgs = isDevElectron ? [ROOT_DIR, '--silent'] : ['--silent'];
     app.setLoginItemSettings({
       openAtLogin: Boolean(enabled),
       path: exePath,
-      args: ['--silent']
+      args: loginArgs
     });
   } catch (_) {}
 }
@@ -711,45 +720,54 @@ function setupIpcHandlers() {
     return { ok: true };
   });
 
-  ipcMain.handle('kz:sync-gmail', async (_e, card, options = {}) => {
+  const handleSyncGoogleDocs = async (_e, card, options = {}) => {
     try {
       const isDirectTest = Boolean(options.immediate || options.overrideSettings);
       const targetSettings = options.overrideSettings
         ? { ...settings, ...options.overrideSettings }
         : settings;
-      const url = String(targetSettings.gmailWebAppUrl || '').trim();
-      const subject = String(targetSettings.gmailDraftSubject || '查詢').trim() || '查詢';
+      const url = String(targetSettings.googleDocsWebAppUrl || targetSettings.gmailWebAppUrl || '').trim();
+      const docName = String(targetSettings.googleDocName || DEFAULT_GOOGLE_DOC_NAME).trim() || DEFAULT_GOOGLE_DOC_NAME;
       if (!url.startsWith('https://script.google.com/macros/s/')) {
         return { ok: false, error: '請先至設定頁填寫有效的 Google Apps Script Web App URL（結尾為 /exec）' };
       }
 
-      // 設定頁點擊「測試寫入 Gmail 草稿」時同步等待實際回應，以便即時檢查權限設定
+      // 設定頁點擊「測試寫入 Google Docs」時同步等待實際回應，以便即時檢查權限設定
       if (isDirectTest) {
-        const res = await syncCardToGmailDraft(card, targetSettings);
+        const res = await syncCardToGoogleDocs(card, {
+          ...targetSettings,
+          googleDocName: docName,
+          googleDocsWebAppUrl: url
+        });
         if (res && typeof res.totalCount === 'number') {
-          gmailQueueState.countMap[subject] = res.totalCount;
+          gmailQueueState.countMap[docName] = res.totalCount;
           store.saveGmailQueueState(gmailQueueState);
         }
-        return { ok: true, data: res, subject, status: 'synced' };
+        return { ok: true, data: res, docName, subject: docName, status: 'synced' };
       }
 
-      // 氣泡視窗點擊「存 Gmail」：比照 Web 擴充功能採樂觀即時回應 (< 0.05s) + 持久化背景佇列寫入
-      const nextCount = (Number(gmailQueueState.countMap[subject]) || 0) + 1;
-      gmailQueueState.countMap[subject] = nextCount;
-      gmailQueueState.queue.push({ card, subject, url, retries: 0, queuedAt: Date.now() });
+      // 氣泡視窗點擊「存 Docs」：樂觀即時回應 (< 0.05s) + 持久化背景佇列寫入 Google Docs
+      const nextCount = (Number(gmailQueueState.countMap[docName]) || 0) + 1;
+      gmailQueueState.countMap[docName] = nextCount;
+      gmailQueueState.queue.push({ card, docName, url, retries: 0, queuedAt: Date.now() });
       store.saveGmailQueueState(gmailQueueState);
       processGmailSyncQueue();
 
       return {
         ok: true,
         status: 'queued_instant',
-        subject,
+        docName,
+        subject: docName,
         data: { totalCount: nextCount }
       };
     } catch (err) {
       return { ok: false, error: err?.message || String(err) };
     }
-  });
+  };
+
+  ipcMain.handle('kz:sync-google-docs', handleSyncGoogleDocs);
+  ipcMain.handle('kz:sync-gmail', handleSyncGoogleDocs);
+  ipcMain.handle('kz:get-google-docs-gas-code', () => GOOGLE_DOCS_GAS_CODE);
 
   ipcMain.handle('kz:copy-text', (_e, text) => {
     clipboard.writeText(String(text || ''));
@@ -1004,6 +1022,11 @@ app.whenReady().then(() => {
       app.quit();
     }, 800);
     return;
+  }
+
+  if (settings.autoStart) {
+    // 若使用者已啟用開機自啟，每次啟動同步校正機碼參數（避免舊版缺少專案路徑或搬移資料夾後失效）
+    applyAutoStartSetting(true);
   }
 
   if (!isSilentStart) {

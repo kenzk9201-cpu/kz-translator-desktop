@@ -45,6 +45,10 @@ const {
   buildTriggerReadButtons,
   computeTriggerWindowWidth
 } = require('../src/shared/accentButtons');
+const {
+  DEFAULT_GOOGLE_DOC_NAME,
+  GOOGLE_DOCS_GAS_CODE
+} = require('../src/shared/googleDocsGasTemplate');
 
 async function run() {
   let passed = 0;
@@ -60,6 +64,7 @@ async function run() {
       'src/shared/morphemeEngine.js',
       'src/shared/youtubeSubtitleParser.js',
       'src/shared/accentButtons.js',
+      'src/shared/googleDocsGasTemplate.js',
       'src/main/settingsStore.js',
       'src/main/selectionWatcher.js',
       'src/main/mac-selection-watcher.js',
@@ -342,6 +347,36 @@ async function run() {
       } finally {
         try { fs.unlinkSync(tmpPs1); } catch (_) {}
       }
+    }
+  });
+
+  // 6d. 檢查 Google Docs 單字卡設定預設值（「單字卡」）、自訂名稱持久化、舊網址移轉與 Apps Script 語法
+  check('Google Docs 預設「單字卡」設定、自訂名稱持久化與 Apps Script 語法檢查', () => {
+    assert.strictEqual(DEFAULT_GOOGLE_DOC_NAME, '單字卡');
+    assert.strictEqual(DEFAULT_SETTINGS.googleDocName, '單字卡');
+    new vm.Script(GOOGLE_DOCS_GAS_CODE, { filename: 'google-docs-gas.gs' });
+    assert.ok(GOOGLE_DOCS_GAS_CODE.includes('DocumentApp') && GOOGLE_DOCS_GAS_CODE.includes('DriveApp'));
+    assert.ok(GOOGLE_DOCS_GAS_CODE.includes('#C8151B') && GOOGLE_DOCS_GAS_CODE.includes('#069EDF') && GOOGLE_DOCS_GAS_CODE.includes('#2CA637'));
+    assert.ok(GOOGLE_DOCS_GAS_CODE.includes('insertTable(insertIdx'));
+
+    // 驗證舊版 settings.json（含 gmailWebAppUrl）載入時自動移轉網址並套用預設「單字卡」名稱，且支援自訂名稱儲存
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kz-gdocs-test-'));
+    try {
+      const legacyUrl = 'https://script.google.com/macros/s/AKfycbTestLegacy/exec';
+      fs.writeFileSync(path.join(tmpDir, 'settings.json'), JSON.stringify({
+        gmailDraftSubject: '查詢',
+        gmailWebAppUrl: legacyUrl
+      }), 'utf8');
+      const st = createStore(tmpDir);
+      const loaded = st.loadSettings();
+      assert.strictEqual(loaded.googleDocName, '單字卡', '預設文件名稱應為「單字卡」');
+      assert.strictEqual(loaded.googleDocsWebAppUrl, legacyUrl, '應自動沿用舊版 gmailWebAppUrl');
+
+      const updated = st.saveSettings({ ...loaded, googleDocName: '商用英文單字卡' });
+      assert.strictEqual(updated.googleDocName, '商用英文單字卡');
+      assert.strictEqual(st.loadSettings().googleDocName, '商用英文單字卡', '自訂 Google Docs 文件名稱應正確持久化');
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
 
