@@ -131,6 +131,15 @@ async function run() {
     assert.strictEqual(unf.segments.map((s) => s.text).join(''), 'unforgettable');
     assert.ok(unf.tipBody.includes('忘記'));
     assert.strictEqual(Morpheme.analyzeWord('inch').segments.length, 1);
+
+    // 項目 A：plenty 顯示多詞性與 plen 字根；empty/dirty/guilty 不誤拆名詞字尾 -ty
+    const pl = Morpheme.analyzeWord('plenty');
+    assert.strictEqual(pl.pos, 'n./pron./adv.');
+    assert.strictEqual(pl.segments[0].meaning, '滿、充裕');
+    for (const adjWord of ['empty', 'dirty', 'pretty', 'guilty', 'salty']) {
+      const res = Morpheme.analyzeWord(adjWord, { pos: 'adj.' });
+      assert.strictEqual(res.segments.some((s) => s.role === 'suffix' && s.text === 'ty'), false, `${adjWord} 不應誤拆為名詞字尾 -ty`);
+    }
   });
 
   // 3. 檢查全域規則 3 & 4（語言清單無 zh-CN、AI 模型清單與預設值正確）
